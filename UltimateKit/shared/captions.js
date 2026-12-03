@@ -291,5 +291,19 @@ var UK_CAP = (function () {
     /* the overshoot of an animation with a bump: a second selector [Start, End] that follows the reveal, End a little
        later (lag), Start later again (lag + bd) - seconds */
     C.bumpLag = function (A, mul) { var u = C.syncOf(A).u * (mul || 1); return { lag: 0.5 * u, bd: 1.2 * u }; };
+
+    /* ------------------------------------------------ the plugin's other text animations (SaaS Text) in Captions
+       Their tiles are "ta_" + the SaaS Text id (shared/catalog.js, jsx/text.jsx builds them). A spoken text in one of
+       them comes in over the time its words are said (from the first word to the last one, 0.5 .. 2.5 s), stays, and
+       leaves before it goes; the panel preview uses the same numbers.                                              */
+    C.TA = "ta_";
+    C.isSaas = function (id) { return String(id || "").indexOf(C.TA) === 0; };
+    C.saasId = function (id) { return C.isSaas(id) ? String(id).substr(C.TA.length) : String(id); };
+    C.saasTiming = function (ts0, tsLast, tIn, tOut, mul) {
+        mul = mul || 1;
+        var room = Math.max(0.2, tOut - tIn), dIn = Math.min(2.5, Math.max(0.5, (tsLast - ts0 + 0.4) * mul)), dOut = Math.min(1.2, Math.max(0.2, 0.6 * mul));
+        if (dIn + dOut + 0.1 > room) { dOut = Math.max(0.15, Math.min(dOut, room * 0.3)); dIn = Math.max(0.15, room - dOut - 0.1); }
+        return { dIn: dIn, dOut: dOut, hold: Math.max(0, room - dIn - dOut) };
+    };
     return C;
 })();

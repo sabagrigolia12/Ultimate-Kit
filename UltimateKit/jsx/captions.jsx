@@ -394,7 +394,8 @@ UK.CT.space = function (comp, font, fs) {
 };
 /* one text layer of a title: words [{ t, ts, te, acc, line }] in one style -> { L, K, A, E, words, str, acc } */
 UK.CT.layer = function (comp, words, look, a, fs, just) {
-    var K = UK_CAP.look(look), lk = (a.looks && a.looks[look]) || {}, A = UK_CAP.anim(lk.anim || K.a), E = UK_CAP.exitOf(A, lk.exit || K.x || ""), i, str = "";
+    var saas = UK_CAP.isSaas(look), lk = (a.looks && a.looks[look]) || {}, i, str = "";
+    var K = saas ? { f: "sans", acc: null, just: "center" } : UK_CAP.look(look), A = saas ? null : UK_CAP.anim(lk.anim || K.a), E = saas ? null : UK_CAP.exitOf(A, lk.exit || K.x || "");
     for (i = 0; i < words.length; i++) { if (i > 0) str += words[i].line !== words[i - 1].line ? "\r" : " "; str += words[i].t; }
     var L = comp.layers.addText(str), td = UK.textDoc(L), d = td.value;
     try { d.resetCharStyle(); d.resetParagraphStyle(); } catch (e0) { }
@@ -405,6 +406,8 @@ UK.CT.layer = function (comp, words, look, a, fs, just) {
     else d.justification = ParagraphJustification.CENTER_JUSTIFY;
     td.setValue(d);
     L.comment = UK.CT.TAG;
+    /* a SaaS Text animation: a plain white text in the bold font; the preset comes with its timing (UK.CT.animate) */
+    if (saas) return { L: L, K: K, saas: UK_CAP.saasId(look), lk: lk, words: words, str: str, acc: [] };
     var acc = [], q = -1;
     for (i = 0; i < words.length; i++) {
         if (!words[i].acc) continue;
@@ -417,6 +420,19 @@ UK.CT.layer = function (comp, words, look, a, fs, just) {
 /* its animation: each unit arrives when said ("UK In" / "UK Bump"), then the exit ends at tOut; markers per word */
 UK.CT.animate = function (P, a, fs, fd, tOut) {
     var ws = [], i, mul = Number(a.mul) || 1, lead = a.lead === undefined ? 0.03 : Number(a.lead);
+    if (P.saas) {
+        /* a SaaS Text preset (jsx/text.jsx), the way SaaS Text applies it (no precomp, no null): it starts when the
+           piece's first word is said, comes in over the time its words are said, holds, and leaves at tOut. The layer
+           is not "new" to it, so it keeps the place given to it here. Its helper layers stay next to it. */
+        var comp = P.L.containingComp, preset = UK.TX.P[P.saas], tIn = UK.snap(comp, Math.max(0, P.words[0].ts - lead));
+        if (tIn > P.L.inPoint && tIn < tOut - 2 * fd) { var keepOut = P.L.outPoint; P.L.inPoint = tIn; P.L.outPoint = keepOut; }   // (setting the in point moves a text layer)
+        var tm = UK_CAP.saasTiming(P.words[0].ts, P.words[P.words.length - 1].ts, P.L.inPoint, P.L.outPoint, mul);
+        var accS = P.lk.acc || UK_CAT.saasPal[0][0];
+        if (preset) UK.TX.applyOne({ id: P.saas, accent: accS, noAccent: P.lk.fx === false, drop: true }, preset, comp, P.L, P.L.inPoint, false, tm.dIn, tm.dOut, tm.hold, accS, "both");
+        var MKs = P.L.property("ADBE Marker");
+        for (i = 0; i < P.words.length; i++) { try { MKs.setValueAtTime(P.words[i].ts + i * 0.0001, new MarkerValue(P.words[i].t)); } catch (eS) { } }
+        return null;
+    }
     for (i = 0; i < P.words.length; i++) ws.push({ ts: P.words[i].ts, te: P.words[i].te, n: P.words[i].t.replace(/\s/g, "").length, line: P.words[i].line });
     var R = UK_CAP.reveal(P.A, ws, { fd: fd, lead: lead, mul: mul }), x = { fs: fs, mul: mul };
     UK.CAP.sync(P.L, x, P.A, R);
@@ -427,11 +443,17 @@ UK.CT.animate = function (P, a, fs, fd, tOut) {
     for (i = 0; i < P.words.length; i++) { try { MK.setValueAtTime(P.words[i].ts + i * 0.0001, new MarkerValue(P.words[i].t)); } catch (eM) { } }
     return R;
 };
+/* the helper layers a SaaS Text preset made for a text layer (echoes, sparkles ...: comment "UK helper: <its name>") */
+UK.CT.helpers = function (comp, L) {
+    var out = [], tag = "UK helper: " + L.name, i;
+    for (i = 1; i <= comp.numLayers; i++) if (comp.layer(i).comment === tag && comp.layer(i) !== L) out.push(comp.layer(i));
+    return out;
+};
 /* one title -> its text layers, placed (comp space) and animated */
 UK.CT.title = function (comp, T, a, fs, fd, W, H) {
     var i, j, k, single = true, look0 = T.lines[0].runs[0].look, out = [];
     for (i = 0; i < T.lines.length; i++) for (j = 0; j < T.lines[i].runs.length; j++) if (T.lines[i].runs[j].look !== look0) single = false;
-    var just = (a.just && a.just !== "auto") ? a.just : (UK_CAP.look(look0).just || "center");
+    var just = (a.just && a.just !== "auto") ? a.just : (UK_CAP.isSaas(look0) ? "center" : (UK_CAP.look(look0).just || "center"));
     var margin = W * (a.margin === undefined ? 8 : Number(a.margin)) / 100, cy = H * Number(a.posY) / 100;
     var tIn = UK.snap(comp, Math.max(0, T.t0 - (a.lead === undefined ? 0.03 : Number(a.lead)))), tOut = UK.snap(comp, T.tOut);
     if (tOut < tIn + 2 * fd) tOut = tIn + 2 * fd;
@@ -446,7 +468,7 @@ UK.CT.title = function (comp, T, a, fs, fd, W, H) {
         UK.anchor(P.L).setValue([r.left + r.width / 2, r.top + r.height / 2]);
         UK.pos(P.L).setValue([just === "left" ? margin + r.width / 2 : (just === "right" ? W - margin - r.width / 2 : W / 2), cy]);
         UK.CT.animate(P, a, fs, fd, tOut);
-        return [P.L];
+        return [P.L].concat(UK.CT.helpers(comp, P.L));
     }
     /* styles mixed: one left-aligned layer per piece of a line, side by side; lines 1.2 x their largest size apart */
     var rows = [], all = [], base = 0, top = null, bottom = null;
@@ -487,6 +509,7 @@ UK.CT.title = function (comp, T, a, fs, fd, W, H) {
         UK.pos(all[i].L).setValue([p[0], p[1] + dy]);
         UK.CT.animate(all[i], a, fs, fd, tOut);
         out.push(all[i].L);
+        out = out.concat(UK.CT.helpers(comp, all[i].L));
     }
     return out;
 };
@@ -516,8 +539,8 @@ UK.api.capTexts = function (a) {
     if (!(Number(a.posY) > 0)) a.posY = H > W * 1.05 ? 62 : 76;
     return UK.atomic(comp, function () {
         /* the previous ones go, with the null's own solid when nothing else uses it */
-        var olds = [];
-        for (i = comp.numLayers; i >= 1; i--) if (comp.layer(i).comment === UK.CT.TAG) {
+        var olds = [], mine = function (Ly) { return Ly.comment === UK.CT.TAG || (Ly.parent && Ly.parent.comment === UK.CT.TAG); };
+        for (i = comp.numLayers; i >= 1; i--) if (mine(comp.layer(i))) {          // the texts, their helpers, the null
             try { if (comp.layer(i).nullLayer && comp.layer(i).source) olds.push(comp.layer(i).source); } catch (eN) { }
             comp.layer(i).locked = false; comp.layer(i).remove();
         }
@@ -528,7 +551,7 @@ UK.api.capTexts = function (a) {
         for (i = 0; i < titles.length; i++) { var Ls = UK.CT.title(comp, titles[i], a, fs, fd, W, H); for (k = 0; k < Ls.length; k++) made.push(Ls[k]); }
         var N = comp.layers.addNull(comp.duration);
         N.name = nN; N.comment = UK.CT.TAG; N.label = 2;
-        for (k = 0; k < made.length; k++) made[k].parent = N;
+        for (k = 0; k < made.length; k++) if (!made[k].parent) made[k].parent = N;
         /* order: the null, then the titles in the order they are said */
         var prev = N;
         for (k = 0; k < made.length; k++) { made[k].moveAfter(prev); prev = made[k]; }

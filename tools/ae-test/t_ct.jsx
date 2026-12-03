@@ -46,7 +46,7 @@
                     for (q = 1; q <= fx.numProperties; q++) fn.push(fx.property(q).name);
                     var pos = L.property("ADBE Transform Group").property("ADBE Position").value;
                     s += " | font " + td.font + " " + td.fontSize + " | pos " + Math.round(pos[0]) + "," + Math.round(pos[1]) + " | animators " + an.join(", ") + " | fx " + fn.join(", ") + " | markers " + L.property("ADBE Marker").numKeys + (L.parent ? " | parent " + L.parent.name : "");
-                } else s += L.nullLayer ? " (null)" : "";
+                } else s += (L.nullLayer ? " (null)" : "") + (L.parent ? " | parent " + L.parent.name : "");
                 log.push(s);
             }
         }

@@ -511,7 +511,9 @@
     /* Flag Wave (jsx/wave.jsx, from the user's tutorial reel) */
     var WAVES = [{ id: "fw01", name: "Flag Wave", look: "flag" }];
     /* Captions (shared/captions.js: caption / title styles with their entrances; jsx/captions.jsx builds them) */
-    var CAPS = UK_CAP.LOOKS.map(function (l) { return { id: l.id, name: l.name }; });
+    /* + every SaaS Text animation ("ta_" + its id), so a text can be linked to any of the plugin's text animations (they
+       stay in SaaS Text as well) */
+    var CAPS = UK_CAP.LOOKS.map(function (l) { return { id: l.id, name: l.name }; }).concat(C.textSaas.map(function (p) { return { id: UK_CAP.TA + p.id, name: p.name, saas: p }; }));
     /* Graphics (shared/graphics.js + gfx_t*.js: promo / SaaS graphics laid out for any comp, jsx/graphics.jsx builds them) */
     var GFXS = UK_GFX.T.map(function (t) { return { id: t.id, name: t.name }; });
     /* Glass looks (jsx/glass.jsx: gl01 build, gl02 buildBox) */
@@ -1933,17 +1935,24 @@
         if (!st.place) st.place = { size: 7, posY: 0, just: "auto", hold: 1, speed: 1 };
         var place = st.place;
         var cur = function () { return UK_CAP.look(isMine(st.sel) ? cat.list[0].id : st.sel); };
+        /* the selected tile: a caption style, or one of the SaaS Text animations ("ta_" + its id) */
+        var selId = function () { return isMine(st.sel) ? cat.list[0].id : st.sel; };
+        var isTA = function (id) { return UK_CAP.isSaas(id); };
+        var taSpec = function (id) { return C.find(C.textSaas, UK_CAP.saasId(id)) || C.textSaas[0]; };
+        var accOf = function (id) { return (st.ov[id] && st.ov[id].acc) || UK_CAT.saasPal[0][0]; };
+        var nameOf = function (id) { return isTA(id) ? taSpec(id).name : UK_CAP.look(id).name; };
         var animOf = function (id) { var o2 = st.ov[id] || {}; return o2.anim && UK_CAP.find(UK_CAP.ANIMS, o2.anim) ? o2.anim : ""; };
         var exitOf = function (id) { var o2 = st.ov[id] || {}; return o2.exit && UK_CAP.find(UK_CAP.EXITS, o2.exit) ? o2.exit : ""; };
         var fxOf = function (id) { return !(st.ov[id] && st.ov[id].fx === false); };
         var optsFor = function (id, big) {
+            if (isTA(id)) return { titles: null, saas: taSpec(id), mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: 1.2, accent: fxOf(id) ? accOf(id) : "#FFFFFF", text: big ? st.text : "", maxW: 640 };
             var K = UK_CAP.look(id), A = UK_CAP.anim(animOf(id) || K.a);
-            return { titles: null, look: K, anim: A, exit: UK_CAP.exitOf(A, exitOf(id) || K.x || ""), colors: UK_CAP.colors(K, st.ov[id]), glow: st.glow, fx: fxOf(id),
+            return { titles: null, saas: null, look: K, anim: A, exit: UK_CAP.exitOf(A, exitOf(id) || K.x || ""), colors: UK_CAP.colors(K, st.ov[id]), glow: st.glow, fx: fxOf(id),
                 mode: st.mode, dIn: st.inDur, dOut: st.outDur, font: st.font, text: big ? st.text : "" };
         };
         /* what a style is in the placed texts (After Effects and the preview) */
-        var lookSpec = function (id) { var K = UK_CAP.look(id); return { colors: UK_CAP.colors(K, st.ov[id]), fx: fxOf(id), anim: animOf(id) || K.a, exit: exitOf(id) || K.x || "", glow: st.glow }; };
-        var lookColor = function (id) { var K = UK_CAP.look(id), c = UK_CAP.colors(K, st.ov[id]); return K.acc ? c.acc : ((K.g || 0) >= 100 ? c.c2 : c.fill); };
+        var lookSpec = function (id) { if (isTA(id)) return { acc: accOf(id), fx: fxOf(id) }; var K = UK_CAP.look(id); return { colors: UK_CAP.colors(K, st.ov[id]), fx: fxOf(id), anim: animOf(id) || K.a, exit: exitOf(id) || K.x || "", glow: st.glow }; };
+        var lookColor = function (id) { if (isTA(id)) return accOf(id); var K = UK_CAP.look(id), c = UK_CAP.colors(K, st.ov[id]); return K.acc ? c.acc : ((K.g || 0) >= 100 ? c.c2 : c.fill); };
 
         var cv = h("canvas", { class: "preview cine" }), player = new UKCapPrev.Player(cv);
         preview = player;
@@ -1963,21 +1972,21 @@
         var showLook = function (id) { titlesOn = false; shape(); player.set(optsFor(id, true)); };
         var titlesFor = function (words) {
             var c = compSize(), vert = c.h > c.w * 1.05, fsc = Math.min(c.w, c.h) * (place.size || 7) / 100;
-            return UKCapText.build(st.fields, words, { defLook: cur().id, maxW: c.w * (vert ? 0.84 : 0.7), hold: place.hold, lead: 0.03,
+            return UKCapText.build(st.fields, words, { defLook: selId(), maxW: c.w * (vert ? 0.84 : 0.7), hold: place.hold, lead: 0.03,
                 measure: function (text, look, acc) { return UKCapPrev.measure(text, look, acc, fsc); } });
         };
         var showTitles = function (fi, key) {
-            var words = vs.words && vs.words.length ? vs.words : UKCapText.fakeWords(st.fields, cur().id);
+            var words = vs.words && vs.words.length ? vs.words : UKCapText.fakeWords(st.fields, selId());
             var R = titlesFor(words), list = R.titles.filter(function (T) { var f = Number(T.key.split(".")[0]); return (fi < 0 || f === fi) && (!key || T.key === key); });
-            if (!list.length) { showLook(hoverLook || cur().id); return; }
+            if (!list.length) { showLook(hoverLook || selId()); return; }
             var looks = {}, a = 1e9, b = -1e9;
             UKCapText.looksOf(list).forEach(function (id) { looks[id] = lookSpec(id); });
             list.forEach(function (T) { a = Math.min(a, T.t0); b = Math.max(b, T.tOut); });
             titlesOn = true; shape();
-            player.set({ titles: list, looks: looks, comp: compSize(), size: place.size, posY: place.posY, just: place.just, mul: 1 / (place.speed || 1), lead: 0.03, bg: bg, bgGain: bgGain, t0: a - 0.35, t1: b + 0.45 });
+            player.set({ titles: list, saas: null, looks: looks, comp: compSize(), size: place.size, posY: place.posY, just: place.just, mul: 1 / (place.speed || 1), lead: 0.03, bg: bg, bgGain: bgGain, t0: a - 0.35, t1: b + 0.45 });
             player.t = 0;
         };
-        var restore = function () { if (hoverLook) showLook(hoverLook); else if (focusField >= 0) showTitles(focusField); else showLook(cur().id); };
+        var restore = function () { if (hoverLook) showLook(hoverLook); else if (focusField >= 0) showTitles(focusField); else showLook(selId()); };
 
         /* ---- Text 1, 2 ...: sentences, the link to a style (the whole text, or the selected words), where each was found */
         var fieldsBox = h("div", { class: "ctfields" }), linking = null, stylesSec = null, rebuildT = 0, report = null;
@@ -2025,7 +2034,7 @@
             while (e > s && /\s/.test(t.charAt(e - 1))) e--;
             if (e > s) { while (s > 0 && !/\s/.test(t.charAt(s - 1))) s--; while (e < t.length && !/\s/.test(t.charAt(e))) e++; }
             var whole = e <= s || (!t.substring(0, s).trim() && !t.substring(e).trim());
-            linking = { f: f, s: whole ? -1 : s, e: whole ? -1 : e, btn: btn, area: area, base: cur().id };
+            linking = { f: f, s: whole ? -1 : s, e: whole ? -1 : e, btn: btn, area: area, base: selId() };
             btn.classList.add("on");
             stylesSec.classList.add("linking");
             scrollUnder(stylesSec);
@@ -2059,10 +2068,10 @@
                 if (onClick) c.addEventListener("click", onClick);
                 chips.appendChild(c);
             };
-            if (f.look) chip(lookColor(f.look), UK_CAP.look(f.look).name, null, function () { f.look = ""; save(); textsChanged(true); });
+            if (f.look) chip(lookColor(f.look), nameOf(f.look), null, function () { f.look = ""; save(); textsChanged(true); });
             (f.links || []).forEach(function (L) {
                 var w = t.substring(L.s, L.e).trim();
-                chip(lookColor(L.look), (w.length > 18 ? w.substr(0, 17) + "..." : w) + "  " + UK_CAP.look(L.look).name, null, function () { f.links = f.links.filter(function (k) { return k !== L; }); save(); textsChanged(true); });
+                chip(lookColor(L.look), (w.length > 18 ? w.substr(0, 17) + "..." : w) + "  " + nameOf(L.look), null, function () { f.links = f.links.filter(function (k) { return k !== L; }); save(); textsChanged(true); });
             });
             if (report) report.filter(function (r) { return r.f === fi; }).forEach(function (r) {
                 chip(null, (r.n + 1) + "  " + (r.found ? tfmt(r.t0) : "?"), r.found ? null : "Not found in the speech", null, function () {
@@ -2134,17 +2143,28 @@
             row("Speed", slider(0.5, 2, 0.05, place.speed, "x", sv("speed"))))));
 
         /* ---- the selected style's settings (they are also what the placed texts in that style get) */
-        var upd = function () { save(); if (titlesOn && focusField >= 0) showTitles(focusField); else if (!titlesOn) player.set(optsFor(hoverLook || cur().id, true)); };
-        var colRow = h("div", { class: "row grow", style: "gap:5px;min-height:0" }), glowRow, outRow;
+        var upd = function () { save(); if (titlesOn && focusField >= 0) showTitles(focusField); else if (!titlesOn) player.set(optsFor(hoverLook || selId(), true)); };
+        var colRow = h("div", { class: "row grow", style: "gap:5px;min-height:0" }), glowRow, outRow, animRow, exitRow, fxRow, fontRow, whatRow, colorsRow;
         var animSel = h("select", {}), exitSel = h("select", {});
         animSel.appendChild(h("option", { value: "", text: "Auto" }));
         UK_CAP.ANIMS.forEach(function (A) { animSel.appendChild(h("option", { value: A.id, text: A.name })); });
-        animSel.addEventListener("change", function () { ov(cur().id).anim = animSel.value; upd(); player.t = 0; textsChanged(true); });
+        animSel.addEventListener("change", function () { ov(selId()).anim = animSel.value; upd(); player.t = 0; textsChanged(true); });
         exitSel.appendChild(h("option", { value: "", text: "Auto" }));
         UK_CAP.EXITS.forEach(function (E) { exitSel.appendChild(h("option", { value: E.id, text: E.name })); });
-        exitSel.addEventListener("change", function () { ov(cur().id).exit = exitSel.value; upd(); player.t = 0; textsChanged(true); });
-        var fxTog = toggle(true, function (v) { ov(cur().id).fx = v; upd(); textsChanged(true); if (lib) lib.rebuild(); });
+        exitSel.addEventListener("change", function () { ov(selId()).exit = exitSel.value; upd(); player.t = 0; textsChanged(true); });
+        var fxTog = toggle(true, function (v) { ov(selId()).fx = v; upd(); textsChanged(true); if (lib) lib.rebuild(); });
         var buildLook = function () {
+            var sid = selId(), ta = isTA(sid);
+            [animRow, exitRow, glowRow, fontRow, whatRow].forEach(function (r) { r.style.display = ta ? "none" : ""; });
+            fxTog.classList.toggle("on", fxOf(sid));
+            if (ta) {                                       /* a SaaS Text animation: its accent colour (when it has one) */
+                var sp = taSpec(sid);
+                colRow.innerHTML = "";
+                colorsRow.style.display = fxRow.style.display = sp.accent ? "" : "none";
+                if (sp.accent) colRow.appendChild(swatch(accOf(sid), function (v) { ov(sid).acc = v; upd(); textsChanged(true); if (lib) lib.rebuild(); }, "Accent colour"));
+                return;
+            }
+            colorsRow.style.display = fxRow.style.display = "";
             var K = cur(), u = UK_CAP.uses(K), cl = UK_CAP.colors(K, st.ov[K.id]);
             var add = function (key, title) { colRow.appendChild(swatch(cl[key], function (v) { ov(K.id)[key] = v; upd(); textsChanged(true); }, title)); };
             colRow.innerHTML = "";
@@ -2166,19 +2186,26 @@
             row("Play", seg([["in", "In"], ["out", "Out"], ["both", "In + Out"]], st.mode, function (v) { st.mode = v; outRow.style.display = v === "in" ? "none" : ""; upd(); player.t = 0; })),
             row("In time", slider(0.2, 3, 0.05, st.inDur, "s", function (v) { st.inDur = v; upd(); })),
             (outRow = row("Out time", slider(0.2, 3, 0.05, st.outDur, "s", function (v) { st.outDur = v; upd(); }))),
-            row("Animation", animSel),
-            row("Exit", exitSel),
-            row("Colors", colRow),
-            row("Effects", fxTog),
+            (animRow = row("Animation", animSel)),
+            (exitRow = row("Exit", exitSel)),
+            (colorsRow = row("Colors", colRow)),
+            (fxRow = row("Effects", fxTog)),
             (glowRow = row("Glow", slider(0, 200, 5, st.glow, "%", function (v) { st.glow = v; upd(); textsChanged(true); }))),
-            row("Font", seg([["style", "Style font"], ["keep", "Keep mine"]], st.font ? "style" : "keep", function (v) { st.font = v === "style"; upd(); if (lib) lib.rebuild(); })),
-            row("Apply", seg([["both", "Style + Motion"], ["style", "Style"], ["anim", "Motion"]], st.what, function (v) { st.what = v; save(); })),
+            (fontRow = row("Font", seg([["style", "Style font"], ["keep", "Keep mine"]], st.font ? "style" : "keep", function (v) { st.font = v === "style"; upd(); if (lib) lib.rebuild(); }))),
+            (whatRow = row("Apply", seg([["both", "Style + Motion"], ["style", "Style"], ["anim", "Motion"]], st.what, function (v) { st.what = v; save(); }))),
             row("New text", txt))));
         if (st.mode === "in") outRow.style.display = "none";
         buildLook();
         lib = library(cat, st, {
-            draw: function (c, p) { var o = optsFor(p.id); o.thumb = true; UKCapPrev.draw(c, 0, o); },
-            anim: function (c, p, t) { var o = optsFor(p.id); o.mode = "in"; UKCapPrev.draw(c, t, o); },
+            draw: function (c, p) {
+                if (p.saas) { UKTextPrev.draw(c, p.saas, p.saas.loop ? 0.6 : 1.03, { mode: "in", inDur: 1, outDur: 0.8, hold: 1, accent: fxOf(p.id) ? accOf(p.id) : "#FFFFFF", maxW: 260 }); return; }
+                var o = optsFor(p.id); o.thumb = true; UKCapPrev.draw(c, 0, o);
+            },
+            anim: function (c, p, t) {
+                if (p.saas) { UKTextPrev.draw(c, p.saas, t, { mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: 0.8, accent: fxOf(p.id) ? accOf(p.id) : "#FFFFFF", maxW: 260 }); return; }
+                var o = optsFor(p.id); o.mode = "in"; UKCapPrev.draw(c, t, o);
+            },
+            filter: function (p) { var g = st.group || "all"; return g === "all" || (g === "anims" ? !!p.saas : !p.saas); },
             onPick: function (p) {
                 if (p.custom) { stopLink(); return; }
                 buildLook();
@@ -2187,9 +2214,10 @@
             },
             onHover: function (p) { hoverLook = p && !p.custom ? p.id : null; if (hoverLook) showLook(hoverLook); else restore(); }
         });
-        stylesSec = section("Styles", lib);
+        var groupRow = row(null, seg([["all", "All"], ["styles", "Caption styles"], ["anims", "Text animations"]], st.group || "all", function (v) { st.group = v; save(); if (lib) lib.rebuild(); }));
+        stylesSec = section("Styles", groupRow, lib);
         view.appendChild(stylesSec);
-        showLook(cur().id);
+        showLook(selId());
         player.start();
         grab();
         if (CEP) call("gfxComp", {}).then(function (r) { if (r.ok && r.data && r.data.w) { compAct = { w: r.data.w, h: r.data.h }; shape(); textsChanged(true); } });
@@ -2214,6 +2242,12 @@
         };
         btnApply.onclick = applyWith(cat, st, function () {
             if (hasTexts()) { applyTexts(); return; }
+            var sid = selId();
+            if (isTA(sid)) {                                /* a SaaS Text animation on the selected text layers, as SaaS Text applies it */
+                run("text", { id: UK_CAP.saasId(sid), mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: st.hold, text: st.text, accent: accOf(sid), noAccent: !fxOf(sid) },
+                    function (d) { return "Animated: " + (d.layers || []).join(", "); }, btnApply);
+                return;
+            }
             var K = cur();
             run("caption", { id: K.id, anim: animOf(K.id), exit: exitOf(K.id), fx: fxOf(K.id), what: st.what, mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: st.hold, text: st.text, font: st.font, glow: st.glow, colors: st.ov[K.id] || {} },
                 function (d) { return K.name + ": " + (d.layers || []).join(", "); }, btnApply);

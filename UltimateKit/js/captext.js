@@ -183,7 +183,7 @@ var UKCapText = (function () {
                 var sw = S.words.map(function (w, k) { return { t: w.t, look: w.look, acc: w.acc, line: w.line, ts: P.times[k].ts, te: P.times[k].te }; });
                 var L = lines(sw, measure, maxW);
                 /* a sentence of one look, nothing linked by hand: the look's own accent (its line / word rule) */
-                if (!S.explicit) {
+                if (!S.explicit && !U.isSaas(sw[0].look)) {
                     var K = U.look(sw[0].look), str = L.map(function (ln) { return ln.map(function (w) { return w.t; }).join(" "); }).join("\r");
                     U.accRanges(str, K.acc).forEach(function (r) { for (var q = r[0]; q < r[1] && q < sw.length; q++) sw[q].acc = 1; });
                 }

@@ -26,12 +26,15 @@ var UKTextPrev = (function () {
         st28: "Less effort.", st33: "Break the rules", st34: "Explode"
     };
     /* -------------------------------------------------------------- layout */
-    function layout(g, text, W, H, lines) {
-        var rows = String(text).split(/\r|\n/), fs = H * (rows.length > 1 ? 0.16 : 0.24), i, j;
-        g.font = "700 " + fs + "px Inter, 'Segoe UI', sans-serif";
+    /* o.fs: this font size (else one that fits the canvas), o.fam / o.fw: the font (Captions draws its texts' fonts) */
+    function layout(g, text, W, H, o) {
+        o = o || {};
+        var FW = (o.fw || "700") + " ", FF = "px " + (o.fam || "Inter, 'Segoe UI', sans-serif"), font = function (s) { return FW + s + FF; };
+        var rows = String(text).split(/\r|\n/), fs = o.fs || H * (rows.length > 1 ? 0.16 : 0.24), i, j;
+        g.font = font(fs);
         var longest = 0;
         for (i = 0; i < rows.length; i++) longest = Math.max(longest, g.measureText(rows[i]).width);
-        if (longest > W * 0.84) { fs *= W * 0.84 / longest; g.font = "700 " + fs + "px Inter, 'Segoe UI', sans-serif"; }
+        if (!o.fs && longest > W * 0.84) { fs *= W * 0.84 / longest; g.font = font(fs); }
         var chars = [], word = 0, lh = fs * 1.25, y0 = H / 2 - (rows.length - 1) * lh / 2 + fs * 0.34;
         for (j = 0; j < rows.length; j++) {
             var row = rows[j], rw = g.measureText(row).width, x = W / 2 - rw / 2, prevSpace = true;
@@ -46,7 +49,7 @@ var UKTextPrev = (function () {
         }
         var left = 1e9, right = -1e9;
         for (i = 0; i < chars.length; i++) { left = Math.min(left, chars[i].x - chars[i].w / 2); right = Math.max(right, chars[i].x + chars[i].w / 2); }
-        return { chars: chars, fs: fs, words: word, lines: rows.length, left: left, right: right, cx: (left + right) / 2, cy: y0 + (rows.length - 1) * lh / 2 - fs * 0.34 };
+        return { chars: chars, fs: fs, font: font, words: word, lines: rows.length, left: left, right: right, cx: (left + right) / 2, cy: y0 + (rows.length - 1) * lh / 2 - fs * 0.34 };
     }
     /* cascade like a range selector: unit k of n, time u 0..1, ramp width W (%), 1 = revealed */
     function cas(k, n, u, W, curve) {
@@ -283,10 +286,11 @@ var UKTextPrev = (function () {
         o = o || {};
         var dpr = window.devicePixelRatio || 1, CW = cv.clientWidth || 160, CH = cv.clientHeight || 90;
         var Wd = Math.min(o.maxW || 640, Math.round(CW * dpr)), Hd = Math.round(Wd * CH / CW);
+        if (o.px) { Wd = Math.max(1, Math.round(o.px[0])); Hd = Math.max(1, Math.round(o.px[1])); }    // (an offscreen canvas)
         if (cv.width !== Wd || cv.height !== Hd) { cv.width = Wd; cv.height = Hd; }
         var g = cv.getContext("2d"), W = Wd, H = Hd;
         g.setTransform(1, 0, 0, 1, 0, 0);
-        g.fillStyle = "#14141a"; g.fillRect(0, 0, W, H);
+        if (o.clear) g.clearRect(0, 0, W, H); else { g.fillStyle = "#14141a"; g.fillRect(0, 0, W, H); }
         var mode = o.mode || "both", inD = o.inDur || 1, outD = o.outDur || 0.8, hold = o.hold === undefined ? 1.2 : o.hold;
         var look = spec.look || "fadeUp", loop = !!spec.loop;
         if (look === "explodeOut" && mode === "in") mode = "both";
@@ -299,7 +303,7 @@ var UKTextPrev = (function () {
         else { phase = "gone"; u = 1; }
         if (mode === "out" && phase === "in") phase = "hold";
         var txt = o.text || TEXT[spec.id] || spec.name || "Text";
-        var L = layout(g, txt, W, H);
+        var L = layout(g, txt, W, H, o);
         var ctx = { time: t, life: life, inDur: inD, outDur: outD, W: W, el: mode === "out" ? 1e3 : tt };
         var S = GEN[look] ? stateGen(L, look, phase === "gone" ? "out" : phase, phase === "gone" ? 1 : u, ctx) : special(L, look, phase === "gone" ? "out" : phase, phase === "gone" ? 1 : u, ctx, spec);
         if (!S) S = whole(L, function (st) { return st; });
@@ -312,13 +316,13 @@ var UKTextPrev = (function () {
                 var lag = e * 0.045, eu = cl(S.echo.u - lag / Math.max(0.3, inD), 0, 1);
                 var off = S.echo.phase === "in" ? 1 - E.out5(eu / 1.1) : -E["in"](eu);
                 g.globalAlpha = (0.78 - e * 0.1) * (S.echo.phase === "in" ? 1 - eu * 0.6 : eu);
-                g.fillStyle = mix(acc, acc, 0); g.font = "700 " + L.fs + "px Inter, 'Segoe UI', sans-serif"; g.textAlign = "center";
+                g.fillStyle = mix(acc, acc, 0); g.font = L.font(L.fs); g.textAlign = "center";
                 for (i = 0; i < L.chars.length; i++) g.fillText(L.chars[i].ch, L.chars[i].x + S.echo.dir[0] * off * L.fs * 9, L.chars[i].y + S.echo.dir[1] * off * L.fs * 5);
             }
             g.globalAlpha = 1;
         }
         if (S[0] && S[0].clip) { g.beginPath(); g.rect(0, 0, W, L.chars[0].y + L.fs * 0.2); g.clip(); }
-        g.font = "700 " + L.fs + "px Inter, 'Segoe UI', sans-serif"; g.textAlign = "center"; g.textBaseline = "alphabetic";
+        g.font = L.font(L.fs); g.textAlign = "center"; g.textBaseline = "alphabetic";
         if (S.countText !== undefined) {   // counter: one string (its length changes while counting)
             var s0 = S[0];
             g.save(); g.translate(L.cx, L.chars[0].y + s0.dy); g.globalAlpha = cl(s0.op, 0, 1);

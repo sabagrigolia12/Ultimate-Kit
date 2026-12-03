@@ -203,11 +203,30 @@ var UKCapPrev = (function () {
     }
 
     /* ------------------------------------------------ the placed texts at the times they are said */
+    /* a SaaS Text animation (ta_ ids) is drawn by its own preview (js/textprev.js) in the plain bold font After Effects
+       gives those texts (role "sans", Georgian: its Georgian font) */
+    var SAAS_LOOK = { f: "sans", just: "center" }, off = document.createElement("canvas");
+    function lookOf(id) { return U.isSaas(id) ? SAAS_LOOK : U.look(id); }
+    function saasSpec(id) { var L = (typeof UK_CAT !== "undefined" && UK_CAT.textSaas) || [], s = U.saasId(id), i; for (i = 0; i < L.length; i++) if (L[i].id === s) return L[i]; return L[0]; }
     function measure(text, lookId, acc, px) {
+        if (U.isSaas(lookId)) { var g0 = probe.getContext("2d"); g0.font = fontOf(U.role("sans", String(text), false), px); return g0.measureText(String(text)).width; }
         var K = U.look(lookId), g = probe.getContext("2d"), str = String(text);
         var role = acc && K.acc && K.acc.f ? K.acc.f : K.f, sc = acc && K.acc && K.acc.sc ? K.acc.sc : 1;
         g.font = fontOf(U.role(role, str, K.caps), px * sc);
         return g.measureText(K.caps && !U.isGeo(str) ? str.toUpperCase() : str).width;
+    }
+    /* a piece of a placed text in a SaaS Text animation: its own preview on a clear canvas, laid over the picture. It
+       starts when its first word is said and plays In / hold / Out over the times After Effects gives it */
+    function saasPart(g, p, T, tt, o, k2, lead, mul) {
+        var tIn = Math.max(0, p.words[0].ts - lead);
+        if (tt < tIn || tt > T.tOut) return;
+        var lk = (o.looks && o.looks[p.look]) || {}, R = roleFont(U.role("sans", p.words.map(function (w) { return w.t; }).join(" "), false));
+        var tm = U.saasTiming(p.words[0].ts, p.words[p.words.length - 1].ts, tIn, T.tOut, mul), pad = 100 * k2 * 1.6;
+        var w = p.T.W * k2 + 2 * pad, h = p.T.H * k2 + 2 * pad, lines = [], cur = -1;
+        p.words.forEach(function (x) { if (x.line !== cur) { lines.push([]); cur = x.line; } lines[lines.length - 1].push(x.t); });
+        UKTextPrev.draw(off, saasSpec(p.look), tt - tIn, { px: [w, h], clear: true, fs: 100 * k2, fam: R.fam, fw: R.w, text: lines.map(function (l) { return l.join(" "); }).join(String.fromCharCode(10)),
+            mode: "both", inDur: tm.dIn, outDur: tm.dOut, hold: tm.hold, accent: lk.fx === false ? "#FFFFFF" : (lk.acc || "#7C5CFF") });
+        g.drawImage(off, p.X0 - pad, p.Y0 - pad);
     }
     function drawTitles(cv, t, o) {
         fitCanvas(cv);
@@ -228,14 +247,14 @@ var UKCapPrev = (function () {
         titles.forEach(function (T) {
             if (tt < T.t0 - lead - 0.001 || tt > T.tOut) return;
             var look0 = T.lines[0].runs[0].look, single = T.lines.every(function (l) { return l.runs.every(function (r) { return r.look === look0; }); });
-            var just = o.just && o.just !== "auto" ? o.just : (U.look(look0).just || "center");
+            var just = o.just && o.just !== "auto" ? o.just : (lookOf(look0).just || "center");
             var parts = [];                                         // { look, words [{t, ts, te, acc, line}], X0, Y0, T }
             var accOf = function (ws) { var r = [], p = -1; ws.forEach(function (w, n) { if (!w.acc) return; if (p >= 0 && r[p][1] === n) r[p][1] = n + 1; else { r.push([n, n + 1]); p = r.length - 1; } }); return r; };
             var lg = clearLay();
             if (single) {
                 var ws = []; T.lines.forEach(function (l, li) { l.runs.forEach(function (r) { r.words.forEach(function (w) { ws.push({ t: w.t, ts: w.ts, te: w.te, acc: w.acc, line: li }); }); }); });
                 var text = T.lines.map(function (l) { return l.runs.map(function (r) { return r.words.map(function (w) { return w.t; }).join(" "); }).join(" "); }).join("\r");
-                var LT = layout(lg, U.look(look0), text, null, just, accOf(ws));
+                var LT = layout(lg, lookOf(look0), text, null, just, U.isSaas(look0) ? [] : accOf(ws));
                 var X0 = just === "left" ? margin : (just === "right" ? Wc - margin - LT.W * k2 : (Wc - LT.W * k2) / 2);
                 parts.push({ look: look0, words: ws, T: LT, X0: X0, Y0: cy - LT.H * k2 / 2 });
             } else {
@@ -243,8 +262,8 @@ var UKCapPrev = (function () {
                 T.lines.forEach(function (l, li) {
                     var row = { ps: [], w: 0, big: 100 };
                     l.runs.forEach(function (r, ri) {
-                        var ws2 = r.words.map(function (w) { return { t: w.t, ts: w.ts, te: w.te, acc: w.acc, line: 0 }; }), K = U.look(r.look);
-                        var LT2 = layout(lg, K, ws2.map(function (w) { return w.t; }).join(" "), null, "left", accOf(ws2));
+                        var ws2 = r.words.map(function (w) { return { t: w.t, ts: w.ts, te: w.te, acc: w.acc, line: 0 }; }), K = lookOf(r.look);
+                        var LT2 = layout(lg, K, ws2.map(function (w) { return w.t; }).join(" "), null, "left", U.isSaas(r.look) ? [] : accOf(ws2));
                         lg.font = fontOf(U.role(K.f, ws2[0].t, K.caps), 100);
                         var p = { look: r.look, words: ws2, T: LT2, sp: lg.measureText(" ").width };
                         row.big = Math.max(row.big, LT2.lines[0].size);
@@ -259,6 +278,7 @@ var UKCapPrev = (function () {
                 rows.forEach(function (row) { row.ps.forEach(function (p) { p.X0 = ox + p.ux * k2; p.Y0 = oy + p.uy * k2; parts.push(p); }); });
             }
             parts.forEach(function (p) {
+                if (U.isSaas(p.look)) { saasPart(g, p, T, tt, o, k2, lead, mul); return; }
                 var K = U.look(p.look), lk = (o.looks && o.looks[p.look]) || {}, A = U.anim(lk.anim || K.a), E = U.exitOf(A, lk.exit || K.x || ""), fx = lk.fx !== false;
                 var col = lk.colors || U.colors(K), Tl = p.T;
                 var R = U.reveal(A, p.words.map(function (w) { return { ts: w.ts, te: w.te, n: w.t.replace(/\s/g, "").length, line: w.line }; }), { fd: fd, lead: lead, mul: mul });
@@ -293,7 +313,7 @@ var UKCapPrev = (function () {
         function frame(now) {
             if (!self.running) return;
             self.t += Math.min(0.1, (now - last) / 1000); last = now;
-            if (document.body.contains(self.cv)) { try { if (self.o.titles) drawTitles(self.cv, self.t, self.o); else draw(self.cv, self.t, self.o); } catch (e) { } }
+            if (document.body.contains(self.cv)) { try { if (self.o.titles) drawTitles(self.cv, self.t, self.o); else if (self.o.saas && typeof UKTextPrev !== "undefined") UKTextPrev.draw(self.cv, self.o.saas, self.t, self.o); else draw(self.cv, self.t, self.o); } catch (e) { } }
             requestAnimationFrame(frame);
         }
         requestAnimationFrame(frame);
