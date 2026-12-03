@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>sheet</title>
+<style>body{margin:0;background:#111;color:#ddd;font:12px sans-serif} canvas{display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script>
+// /lab/ctsheet.html?d=<folder under lab>&f=a.png,b.png,...&cols=6&w=180 : the frames side by side on a grey ground
+var q = new URLSearchParams(location.search), dir = q.get("d") || "ct", files = (q.get("f") || "").split(",").filter(Boolean);
+var cols = Number(q.get("cols") || 6), tw = Number(q.get("w") || 180);
+var imgs = files.map(function (f) { var i = new Image(); i.src = "/lab/" + dir + "/" + f + "?t=" + Date.now(); return i; });
+Promise.all(imgs.map(function (i) { return new Promise(function (r) { i.onload = r; i.onerror = r; }); })).then(function () {
+    var i0 = imgs.find(function (i) { return i.naturalWidth; }) || { naturalWidth: 9, naturalHeight: 16 };
+    var th = Math.round(tw * i0.naturalHeight / i0.naturalWidth), rows = Math.ceil(imgs.length / cols), cv = document.getElementById("c");
+    cv.width = cols * (tw + 4); cv.height = rows * (th + 20); var g = cv.getContext("2d");
+    imgs.forEach(function (im, k) {
+        var x = (k % cols) * (tw + 4), y = Math.floor(k / cols) * (th + 20);
+        var gr = g.createLinearGradient(x, y, x, y + th); gr.addColorStop(0, "#5a6270"); gr.addColorStop(1, "#2b2f36"); g.fillStyle = gr; g.fillRect(x, y, tw, th);
+        if (im.naturalWidth) g.drawImage(im, x, y, tw, th);
+        g.fillStyle = "#ff0"; g.fillText(files[k].replace(/\.png$/, ""), x + 4, y + th + 14);
+    });
+    document.title = "done";
+});
+</script></body></html>

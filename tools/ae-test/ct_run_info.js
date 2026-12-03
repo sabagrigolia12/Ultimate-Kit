@@ -1,0 +1,1 @@
+new Promise(function (r) { window.__adobe_cep__.evalScript("$.global.CT_STEP = 'info'; $.evalFile(new File('D:/Projects/Codex/tools/ae-test/t_ct.jsx'))", function (res) { r(String(res)); }); })

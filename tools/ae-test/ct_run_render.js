@@ -1,0 +1,1 @@
+new Promise(function (r) { window.__adobe_cep__.evalScript("$.global.CT_STEP = 'render'; $.global.CT_TAG = 'v'; $.global.CT_TIMES = [0.55, 0.62, 0.7, 1.0, 1.4, 1.75, 2.3, 3.1, 4.3, 4.75, 5.3, 6.2, 7.5, 8.0, 9.1, 10.3, 11.3]; $.evalFile(new File('D:/Projects/Codex/tools/ae-test/t_ct.jsx'))", function (res) { r(String(res)); }); })

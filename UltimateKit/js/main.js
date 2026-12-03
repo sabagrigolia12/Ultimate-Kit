@@ -183,6 +183,7 @@
         search: '<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>',
         star: '<path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>',
         plus: '<path d="M12 6v12M6 12h12"/>',
+        link: '<path d="M10.5 13.5a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1.2 1.2"/><path d="M13.5 10.5a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1.2-1.2"/>',
         x: '<path d="M7 7l10 10M17 7L7 17"/>',
         chevR: '<path d="M9 6l6 6-6 6"/>',
         chevD: '<path d="M6 9l6 6 6-6"/>'
@@ -1914,41 +1915,249 @@
 
     /* ---------------------------------------------------------- captions */
     /* caption / title styles on the selected text layers (none selected: a new text layer with the sample text).
-       A style = the look (font, colours, gradient, glow, accent word) + the entrance it comes in with; the entrance
-       can be swapped for any other, the colours and the glow changed here - and after Apply on the layer itself
-       ("Cap ..." effects, "Cap Accent" / "UK In" / "UK Out" text animators with ordinary keyframes). */
+       A style = the look (font, colours, gradient, glow, accent word) + the entrance it comes in with and its exit; both
+       can be swapped for any other, the colours, glow and Effects (off = plain white text) changed here - and after Apply
+       on the layer itself ("Cap ..." effects, "Cap Accent" / "UK In" / "UK Out" text animators with ordinary keyframes).
+       Texts: the voice is transcribed (the same Voice as Auto Captions); Text 1, 2 ... hold sentences (a full stop ends
+       one); the link button joins a text, or the words selected in it, to the style picked next in Styles. Apply then
+       places every sentence where it is said (js/captext.js): text layers whose words arrive when they are said. */
     function pageCaptions(cat) {
-        var st = state(cat.id, { sel: cat.list[0].id, mode: "in", inDur: 0.8, outDur: 0.6, hold: 2, anim: "", what: "both", font: true, glow: 100, text: "", ov: {} });
+        var st = state(cat.id, { sel: cat.list[0].id, mode: "in", inDur: 0.8, outDur: 0.6, hold: 2, anim: "", what: "both", font: true, glow: 100, text: "", ov: {}, fields: null, place: null });
         if (!st.ov) st.ov = {};
         if (!isMine(st.sel) && !C.find(cat.list, st.sel)) st.sel = cat.list[0].id;
-        if (st.anim && !UK_CAP.find(UK_CAP.ANIMS, st.anim)) st.anim = "";
-        var cur = function () { return UK_CAP.look(isMine(st.sel) ? cat.list[0].id : st.sel); };
         var ov = function (id) { return st.ov[id] || (st.ov[id] = {}); };
+        /* (the entrance used to be one choice for the whole page; now each style keeps its own) */
+        if (st.anim) { if (UK_CAP.find(UK_CAP.ANIMS, st.anim) && !isMine(st.sel)) ov(st.sel).anim = st.anim; st.anim = ""; }
+        var newField = function () { return { id: "t" + Date.now().toString(36) + Math.floor(Math.random() * 1000), text: "", look: "", links: [] }; };
+        if (!st.fields || !st.fields.length) st.fields = [newField()];
+        if (!st.place) st.place = { size: 7, posY: 0, just: "auto", hold: 1, speed: 1 };
+        var place = st.place;
+        var cur = function () { return UK_CAP.look(isMine(st.sel) ? cat.list[0].id : st.sel); };
+        var animOf = function (id) { var o2 = st.ov[id] || {}; return o2.anim && UK_CAP.find(UK_CAP.ANIMS, o2.anim) ? o2.anim : ""; };
+        var exitOf = function (id) { var o2 = st.ov[id] || {}; return o2.exit && UK_CAP.find(UK_CAP.EXITS, o2.exit) ? o2.exit : ""; };
+        var fxOf = function (id) { return !(st.ov[id] && st.ov[id].fx === false); };
         var optsFor = function (id, big) {
-            var K = UK_CAP.look(id);
-            return { look: K, anim: UK_CAP.anim(st.anim || K.a), colors: UK_CAP.colors(K, st.ov[id]), glow: st.glow, mode: st.mode, dIn: st.inDur, dOut: st.outDur, font: st.font, text: big ? st.text : "" };
+            var K = UK_CAP.look(id), A = UK_CAP.anim(animOf(id) || K.a);
+            return { titles: null, look: K, anim: A, exit: UK_CAP.exitOf(A, exitOf(id) || K.x || ""), colors: UK_CAP.colors(K, st.ov[id]), glow: st.glow, fx: fxOf(id),
+                mode: st.mode, dIn: st.inDur, dOut: st.outDur, font: st.font, text: big ? st.text : "" };
         };
+        /* what a style is in the placed texts (After Effects and the preview) */
+        var lookSpec = function (id) { var K = UK_CAP.look(id); return { colors: UK_CAP.colors(K, st.ov[id]), fx: fxOf(id), anim: animOf(id) || K.a, exit: exitOf(id) || K.x || "", glow: st.glow }; };
+        var lookColor = function (id) { var K = UK_CAP.look(id), c = UK_CAP.colors(K, st.ov[id]); return K.acc ? c.acc : ((K.g || 0) >= 100 ? c.c2 : c.fill); };
+
         var cv = h("canvas", { class: "preview cine" }), player = new UKCapPrev.Player(cv);
         preview = player;
-        player.set(optsFor(cur().id, true));
         view.appendChild(cv);
-        var upd = function () { save(); player.set(optsFor(cur().id, true)); };
-        /* the colours the style uses (kept per style) */
+        var compAct = null, bg = null, bgGain = 1, titlesOn = false, lib = null;
+        var V = voiceKit({ onWords: function () { textsChanged(true); }, onSource: function () { shape(); }, onDone: function () { grab(); } });
+        var vs = V.st;
+        var compSize = function () { return compAct || vs.comp || { w: 1920, h: 1080 }; };
+        var shape = function () {
+            if (!titlesOn) { cv.style.aspectRatio = ""; cv.style.height = ""; return; }
+            var c = compSize(), vert = c.h > c.w * 1.05;
+            cv.style.aspectRatio = c.w + " / " + c.h; cv.style.height = vert ? "min(40vh, 280px)" : "";
+        };
+        var grab = function () { compFrame(function (img, gain, c) { bg = img; bgGain = gain; if (c && c.w) compAct = c; shape(); if (titlesOn) player.set({ bg: bg, bgGain: bgGain, comp: compSize() }); }); };
+        /* ---- the preview: a style on its sample, or the texts at the times they are said */
+        var focusField = -1, hoverLook = null;
+        var showLook = function (id) { titlesOn = false; shape(); player.set(optsFor(id, true)); };
+        var titlesFor = function (words) {
+            var c = compSize(), vert = c.h > c.w * 1.05, fsc = Math.min(c.w, c.h) * (place.size || 7) / 100;
+            return UKCapText.build(st.fields, words, { defLook: cur().id, maxW: c.w * (vert ? 0.84 : 0.7), hold: place.hold, lead: 0.03,
+                measure: function (text, look, acc) { return UKCapPrev.measure(text, look, acc, fsc); } });
+        };
+        var showTitles = function (fi, key) {
+            var words = vs.words && vs.words.length ? vs.words : UKCapText.fakeWords(st.fields, cur().id);
+            var R = titlesFor(words), list = R.titles.filter(function (T) { var f = Number(T.key.split(".")[0]); return (fi < 0 || f === fi) && (!key || T.key === key); });
+            if (!list.length) { showLook(hoverLook || cur().id); return; }
+            var looks = {}, a = 1e9, b = -1e9;
+            UKCapText.looksOf(list).forEach(function (id) { looks[id] = lookSpec(id); });
+            list.forEach(function (T) { a = Math.min(a, T.t0); b = Math.max(b, T.tOut); });
+            titlesOn = true; shape();
+            player.set({ titles: list, looks: looks, comp: compSize(), size: place.size, posY: place.posY, just: place.just, mul: 1 / (place.speed || 1), lead: 0.03, bg: bg, bgGain: bgGain, t0: a - 0.35, t1: b + 0.45 });
+            player.t = 0;
+        };
+        var restore = function () { if (hoverLook) showLook(hoverLook); else if (focusField >= 0) showTitles(focusField); else showLook(cur().id); };
+
+        /* ---- Text 1, 2 ...: sentences, the link to a style (the whole text, or the selected words), where each was found */
+        var fieldsBox = h("div", { class: "ctfields" }), linking = null, stylesSec = null, rebuildT = 0, report = null;
+        var esc = function (s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); };
+        var hexA = function (hex, al) { var c = String(hex || "#ffffff").replace("#", ""); return "rgba(" + parseInt(c.substr(0, 2), 16) + "," + parseInt(c.substr(2, 2), 16) + "," + parseInt(c.substr(4, 2), 16) + "," + al + ")"; };
+        var tfmt = function (t) { var m = Math.floor(t / 60), s = t - m * 60; return m + ":" + (s < 10 ? "0" : "") + s.toFixed(1); };
+        /* the links follow the text as it is edited (what is typed inside a linked word belongs to it, around it not) */
+        var shiftLinks = function (links, a, b) {
+            var p = 0, n = Math.min(a.length, b.length), q = 0;
+            while (p < n && a.charAt(p) === b.charAt(p)) p++;
+            while (q < n - p && a.charAt(a.length - 1 - q) === b.charAt(b.length - 1 - q)) q++;
+            var oldEnd = a.length - q, newEnd = b.length - q, d = b.length - a.length;
+            return (links || []).map(function (L) {
+                var s = L.s < p ? L.s : (L.s >= oldEnd ? L.s + d : p), e = L.e <= p ? L.e : (L.e >= oldEnd ? L.e + d : newEnd);
+                return { s: s, e: e, look: L.look };
+            }).filter(function (L) { return L.e > L.s; });
+        };
+        var addLink = function (f, s, e, look) {
+            var out = [];
+            (f.links || []).forEach(function (L) {
+                if (L.e <= s || L.s >= e) { out.push(L); return; }
+                if (L.s < s) out.push({ s: L.s, e: s, look: L.look });
+                if (L.e > e) out.push({ s: e, e: L.e, look: L.look });
+            });
+            out.push({ s: s, e: e, look: look });
+            out.sort(function (x, y) { return x.s - y.s; });
+            f.links = out.filter(function (L) { return L.e > L.s && f.text.substring(L.s, L.e).trim(); });
+        };
+        /* scroll so el shows just under the preview that stays on top (or in the middle of what is left) */
+        var scrollUnder = function (el, middle) {
+            var dock = cv.closest(".pvdock") || cv, top = dock.getBoundingClientRect().bottom, r = el.getBoundingClientRect(), vb = view.getBoundingClientRect().bottom;
+            view.scrollBy({ top: middle ? r.top - (top + (vb - top - r.height) / 2) : r.top - top - 10, behavior: "smooth" });
+        };
+        var stopLink = function () {
+            if (!linking) return;
+            linking.btn.classList.remove("on");
+            if (stylesSec) stylesSec.classList.remove("linking");
+            linking = null;
+        };
+        var startLink = function (f, area, btn) {
+            if (linking && linking.f === f) { stopLink(); return; }
+            stopLink();
+            var t = f.text, s = Math.min(area.selectionStart, area.selectionEnd), e = Math.max(area.selectionStart, area.selectionEnd);
+            while (s < e && /\s/.test(t.charAt(s))) s++;
+            while (e > s && /\s/.test(t.charAt(e - 1))) e--;
+            if (e > s) { while (s > 0 && !/\s/.test(t.charAt(s - 1))) s--; while (e < t.length && !/\s/.test(t.charAt(e))) e++; }
+            var whole = e <= s || (!t.substring(0, s).trim() && !t.substring(e).trim());
+            linking = { f: f, s: whole ? -1 : s, e: whole ? -1 : e, btn: btn, area: area, base: cur().id };
+            btn.classList.add("on");
+            stylesSec.classList.add("linking");
+            scrollUnder(stylesSec);
+        };
+        var finishLink = function (p) {
+            var L = linking; stopLink();
+            if (L.s < 0) L.f.look = p.id;
+            else { addLink(L.f, L.s, L.e, p.id); if (!L.f.look) L.f.look = L.base; }      // (the rest keeps the style it was shown in)
+            save(); textsChanged(true);
+            var fi = st.fields.indexOf(L.f), box = fieldsBox.querySelector('[data-f="' + L.f.id + '"]');
+            if (box) setTimeout(function () { scrollUnder(box, true); box.classList.add("flash"); setTimeout(function () { box.classList.remove("flash"); }, 900); }, 60);
+            hoverLook = null; focusField = fi;
+            try { L.area.focus({ preventScroll: true }); } catch (eF) { }
+            showTitles(fi);
+        };
+        document.addEventListener("keydown", function (e) { if (e.key === "Escape" && linking && document.body.contains(cv)) stopLink(); });
+        var paintField = function (f, back, chips) {
+            var t = f.text, out = "", pos = 0, fi = st.fields.indexOf(f);
+            (f.links || []).slice().sort(function (x, y) { return x.s - y.s; }).forEach(function (L) {
+                if (L.s < pos) return;
+                out += esc(t.substring(pos, L.s)) + '<mark style="background:' + hexA(lookColor(L.look), 0.34) + ";box-shadow:0 0 0 1px " + hexA(lookColor(L.look), 0.75) + '">' + esc(t.substring(L.s, L.e)) + "</mark>";
+                pos = L.e;
+            });
+            back.innerHTML = out + esc(t.substring(pos)) + "\n";
+            chips.innerHTML = "";
+            var chip = function (color, text, title, onX, onClick, cls) {
+                var c = h("span", { class: "ctchip" + (cls ? " " + cls : ""), title: title || null });
+                if (color) { var d = h("i"); d.style.background = color; c.appendChild(d); }
+                c.appendChild(h("span", { text: text }));
+                if (onX) { var x = h("button", { class: "ctx", title: "Unlink", html: svgIcon("x") }); x.addEventListener("click", function (e) { e.stopPropagation(); onX(); }); c.appendChild(x); }
+                if (onClick) c.addEventListener("click", onClick);
+                chips.appendChild(c);
+            };
+            if (f.look) chip(lookColor(f.look), UK_CAP.look(f.look).name, null, function () { f.look = ""; save(); textsChanged(true); });
+            (f.links || []).forEach(function (L) {
+                var w = t.substring(L.s, L.e).trim();
+                chip(lookColor(L.look), (w.length > 18 ? w.substr(0, 17) + "..." : w) + "  " + UK_CAP.look(L.look).name, null, function () { f.links = f.links.filter(function (k) { return k !== L; }); save(); textsChanged(true); });
+            });
+            if (report) report.filter(function (r) { return r.f === fi; }).forEach(function (r) {
+                chip(null, (r.n + 1) + "  " + (r.found ? tfmt(r.t0) : "?"), r.found ? null : "Not found in the speech", null, function () {
+                    var area = fieldsBox.querySelector('[data-f="' + f.id + '"] textarea');
+                    if (area) { area.focus(); area.setSelectionRange(r.s, r.e); }
+                    focusField = fi; showTitles(fi, r.found ? fi + "." + r.n : null);
+                }, r.found ? "time" : "miss");
+            });
+        };
+        var fit = function (area) { area.style.height = "auto"; area.style.height = Math.max(40, area.scrollHeight + 2) + "px"; };
+        var buildFields = function () {
+            fieldsBox.innerHTML = "";
+            st.fields.forEach(function (f, fi) {
+                var area = h("textarea", { rows: 2, class: "ctarea", spellcheck: "false" }), back = h("div", { class: "ctback" }), chips = h("div", { class: "ctchips" });
+                area.value = f.text;
+                var link = h("button", { class: "ctbtn", title: "Link to a style: the selected words, or the whole text", html: svgIcon("link") });
+                var del = h("button", { class: "ctbtn", title: "Remove this text", html: svgIcon("x") });
+                var box = h("div", { class: "ctfield", "data-f": f.id }, h("div", { class: "ctmain" }, h("div", { class: "ctwrap" }, back, area), h("div", { class: "ctside" }, link, del)), chips);
+                if (f.look) box.style.setProperty("--ct", lookColor(f.look));
+                area.addEventListener("input", function () {
+                    f.links = shiftLinks(f.links, f.text, area.value); f.text = area.value;
+                    save(); fit(area); paintField(f, back, chips); textsChanged(false);
+                });
+                area.addEventListener("scroll", function () { back.scrollTop = area.scrollTop; });
+                area.addEventListener("focus", function () { focusField = fi; showTitles(fi); });
+                area.addEventListener("blur", function () { setTimeout(function () { if (!linking && document.activeElement !== area && focusField === fi) { focusField = -1; restore(); } }, 150); });
+                box.addEventListener("mouseenter", function () { if (!hoverLook && focusField !== fi) showTitles(fi); });
+                box.addEventListener("mouseleave", function () { if (focusField !== fi) restore(); });
+                link.addEventListener("mousedown", function (e) { e.preventDefault(); });          // (the selection stays in the text)
+                link.addEventListener("click", function () { startLink(f, area, link); });
+                del.addEventListener("click", function () {
+                    if (f.text.trim() && !confirm("Remove Text " + (fi + 1) + "?")) return;
+                    st.fields.splice(fi, 1); if (!st.fields.length) st.fields.push(newField());
+                    stopLink(); focusField = -1; save(); buildFields(); textsChanged(true); restore();
+                });
+                fieldsBox.appendChild(row("Text " + (fi + 1), box));
+                paintField(f, back, chips);
+                requestAnimationFrame(function () { fit(area); });
+            });
+            var add = h("button", { class: "btn small ctadd", html: svgIcon("plus") + "<span>Text</span>" });
+            add.addEventListener("click", function () { st.fields.push(newField()); save(); buildFields(); var a2 = fieldsBox.querySelectorAll("textarea"); if (a2.length) a2[a2.length - 1].focus(); });
+            fieldsBox.appendChild(row(null, add));
+        };
+        /* where each sentence is said, again (after a change of the texts, the words, a style or the placement) */
+        var textsChanged = function (now) {
+            clearTimeout(rebuildT);
+            var go = function () {
+                report = vs.words && vs.words.length ? titlesFor(vs.words).report : null;
+                st.fields.forEach(function (f) {
+                    var box = fieldsBox.querySelector('[data-f="' + f.id + '"]');
+                    if (!box) return;
+                    if (f.look) box.style.setProperty("--ct", lookColor(f.look)); else box.style.removeProperty("--ct");
+                    paintField(f, box.querySelector(".ctback"), box.querySelector(".ctchips"));
+                });
+                if (focusField >= 0 && !hoverLook) showTitles(focusField);
+            };
+            if (now) go(); else rebuildT = setTimeout(go, 250);
+        };
+        var hasTexts = function () { return st.fields.some(function (f) { return f.text.trim(); }); };
+        buildFields();
+        view.appendChild(section("Voice", h("div", { class: "card" }, V.rows, fieldsBox, V.buttons)));
+        view.appendChild(V.words);
+        var sv = function (k) { return function (v) { place[k] = v; save(); textsChanged(true); }; };
+        view.appendChild(section("Placement", h("div", { class: "card" },
+            row("Size", slider(3, 16, 0.5, place.size, "%", sv("size"))),
+            row("Height", slider(0, 95, 1, place.posY, "%", sv("posY"), "Auto")),
+            row("Align", seg([["auto", "Auto"], ["left", "Left"], ["center", "Centre"], ["right", "Right"]], place.just, sv("just"))),
+            row("Hold", slider(0, 4, 0.1, place.hold, "s", sv("hold"))),
+            row("Speed", slider(0.5, 2, 0.05, place.speed, "x", sv("speed"))))));
+
+        /* ---- the selected style's settings (they are also what the placed texts in that style get) */
+        var upd = function () { save(); if (titlesOn && focusField >= 0) showTitles(focusField); else if (!titlesOn) player.set(optsFor(hoverLook || cur().id, true)); };
         var colRow = h("div", { class: "row grow", style: "gap:5px;min-height:0" }), glowRow, outRow;
-        var animSel = h("select", {});
+        var animSel = h("select", {}), exitSel = h("select", {});
         animSel.appendChild(h("option", { value: "", text: "Auto" }));
         UK_CAP.ANIMS.forEach(function (A) { animSel.appendChild(h("option", { value: A.id, text: A.name })); });
-        animSel.value = st.anim || "";
-        animSel.addEventListener("change", function () { st.anim = animSel.value; upd(); player.t = 0; });
+        animSel.addEventListener("change", function () { ov(cur().id).anim = animSel.value; upd(); player.t = 0; textsChanged(true); });
+        exitSel.appendChild(h("option", { value: "", text: "Auto" }));
+        UK_CAP.EXITS.forEach(function (E) { exitSel.appendChild(h("option", { value: E.id, text: E.name })); });
+        exitSel.addEventListener("change", function () { ov(cur().id).exit = exitSel.value; upd(); player.t = 0; textsChanged(true); });
+        var fxTog = toggle(true, function (v) { ov(cur().id).fx = v; upd(); textsChanged(true); if (lib) lib.rebuild(); });
         var buildLook = function () {
             var K = cur(), u = UK_CAP.uses(K), cl = UK_CAP.colors(K, st.ov[K.id]);
-            var add = function (key, title) { colRow.appendChild(swatch(cl[key], function (v) { ov(K.id)[key] = v; upd(); }, title)); };
+            var add = function (key, title) { colRow.appendChild(swatch(cl[key], function (v) { ov(K.id)[key] = v; upd(); textsChanged(true); }, title)); };
             colRow.innerHTML = "";
             if (u.indexOf("G") >= 0) { add("c1", "Gradient: first colour"); add("c2", "Gradient: second colour"); } else add("fill", "Text colour");
             if (u.indexOf("A") >= 0) add("acc", "Accent colour");
             if (u.indexOf("H") >= 0) add("glow", "Glow colour");
             glowRow.style.display = K.glow ? "" : "none";
-            animSel.options[0].textContent = "Auto: " + UK_CAP.anim(K.a).name;
+            var A = UK_CAP.anim(K.a), E0 = UK_CAP.exitOf(A, K.x || "");
+            animSel.options[0].textContent = "Auto: " + A.name;
+            animSel.value = animOf(K.id);
+            exitSel.options[0].textContent = "Auto: " + (E0.own ? "Reverse" : E0.name);
+            exitSel.value = exitOf(K.id);
+            fxTog.classList.toggle("on", fxOf(K.id));
         };
         var txt = h("textarea", { rows: 2, placeholder: "used only for a new layer" });
         txt.value = st.text || "";
@@ -1958,25 +2167,55 @@
             row("In time", slider(0.2, 3, 0.05, st.inDur, "s", function (v) { st.inDur = v; upd(); })),
             (outRow = row("Out time", slider(0.2, 3, 0.05, st.outDur, "s", function (v) { st.outDur = v; upd(); }))),
             row("Animation", animSel),
+            row("Exit", exitSel),
             row("Colors", colRow),
-            (glowRow = row("Glow", slider(0, 200, 5, st.glow, "%", function (v) { st.glow = v; upd(); }))),
+            row("Effects", fxTog),
+            (glowRow = row("Glow", slider(0, 200, 5, st.glow, "%", function (v) { st.glow = v; upd(); textsChanged(true); }))),
             row("Font", seg([["style", "Style font"], ["keep", "Keep mine"]], st.font ? "style" : "keep", function (v) { st.font = v === "style"; upd(); if (lib) lib.rebuild(); })),
             row("Apply", seg([["both", "Style + Motion"], ["style", "Style"], ["anim", "Motion"]], st.what, function (v) { st.what = v; save(); })),
             row("New text", txt))));
         if (st.mode === "in") outRow.style.display = "none";
-        var lib = null;
         buildLook();
         lib = library(cat, st, {
             draw: function (c, p) { var o = optsFor(p.id); o.thumb = true; UKCapPrev.draw(c, 0, o); },
             anim: function (c, p, t) { var o = optsFor(p.id); o.mode = "in"; UKCapPrev.draw(c, t, o); },
-            onPick: function (p) { if (p.custom) return; buildLook(); player.set(optsFor(p.id, true)); player.t = 0; },
-            onHover: function (p) { player.set(optsFor(p && !p.custom ? p.id : cur().id, true)); }
+            onPick: function (p) {
+                if (p.custom) { stopLink(); return; }
+                buildLook();
+                if (linking) { finishLink(p); return; }
+                showLook(p.id); player.t = 0;
+            },
+            onHover: function (p) { hoverLook = p && !p.custom ? p.id : null; if (hoverLook) showLook(hoverLook); else restore(); }
         });
-        view.appendChild(section("Styles", lib));
+        stylesSec = section("Styles", lib);
+        view.appendChild(stylesSec);
+        showLook(cur().id);
         player.start();
+        grab();
+        if (CEP) call("gfxComp", {}).then(function (r) { if (r.ok && r.data && r.data.w) { compAct = { w: r.data.w, h: r.data.h }; shape(); textsChanged(true); } });
+        textsChanged(true);
+        /* Apply: the texts, placed where they are said (when a Text holds something); else the style on the selected layers */
+        var applyTexts = function () {
+            if (!vs.words || !vs.words.length) { status("Transcribe the voice first", "err"); return; }
+            var R = titlesFor(vs.words);
+            if (!R.titles.length) { status("None of the texts was found in the speech", "err"); return; }
+            var looks = {}, miss = R.report.filter(function (x) { return !x.found; }).length;
+            UKCapText.looksOf(R.titles).forEach(function (id) { looks[id] = lookSpec(id); });
+            var enc = R.titles.map(function (T) {
+                return { t0: T.t0, t1: T.t1, tOut: T.tOut, lines: T.lines.map(function (l) { return { runs: l.runs.map(function (r) {
+                    return { look: r.look, words: r.words.map(function (w) { return { t: encodeURIComponent(w.t), ts: w.ts, te: w.te, acc: w.acc }; }) };
+                }) }; }) };
+            });
+            var a = { titles: enc, looks: looks, size: place.size, posY: place.posY, just: place.just, margin: 8, mul: 1 / (place.speed || 1), lead: 0.03, path: vs.src ? encodeURIComponent(vs.src.path || "") : "" };
+            if (vs.src) a.src = { start: vs.src.start, stretch: vs.src.stretch, inPoint: vs.src.inPoint, outPoint: vs.src.outPoint };
+            run("capTexts", a, function (d) { return d.titles + " texts, " + d.layers + " layers"; }, btnApply).then(function (r) {
+                if (r.ok && miss) status(miss + (miss === 1 ? " sentence was" : " sentences were") + " not found in the speech", "err");
+            });
+        };
         btnApply.onclick = applyWith(cat, st, function () {
+            if (hasTexts()) { applyTexts(); return; }
             var K = cur();
-            run("caption", { id: K.id, anim: st.anim || "", what: st.what, mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: st.hold, text: st.text, font: st.font, glow: st.glow, colors: st.ov[K.id] || {} },
+            run("caption", { id: K.id, anim: animOf(K.id), exit: exitOf(K.id), fx: fxOf(K.id), what: st.what, mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: st.hold, text: st.text, font: st.font, glow: st.glow, colors: st.ov[K.id] || {} },
                 function (d) { return K.name + ": " + (d.layers || []).join(", "); }, btnApply);
         });
     }
@@ -2122,9 +2361,122 @@
        ({ list: [{id, name, s}], drafts: {id: s} }: drafts = changed, not saved yet; ... menu = Duplicate / Save / Delete,
        "Save all"). The API key is kept in .../autocap/key.txt, so every After Effects version finds it. The preview shows
        the comp's own frame in the comp's own shape. */
+    /* the voice, the same in Captions and Auto Captions: the ElevenLabs key (a file in <userData>/UltimateKit/autocap, so
+       every After Effects version finds it), languages, model, names, replace rules and the transcribed words (state
+       "autocap"). hooks: { onWords() the words changed, onSource(s) the voice layer was read, onDone() transcribed } */
+    function voiceKit(hooks) {
+        hooks = hooks || {};
+        var st = state("autocap", { lang: "ka", second: "en", model: "scribe_v2", terms: "", rules: "", words: null, src: null, comp: null, sel: "ac1" });
+        var A = UKAutoCap, dir = fs ? userDir("autocap") : "", KEYF = dir + "/key.txt";
+        var rd = function (p) { if (!fs) return ""; try { var r = fs.readFile(p); return r.err ? "" : String(r.data || ""); } catch (e) { return ""; } };
+        var wr = function (p, txt) { if (!fs) return true; try { return !fs.writeFile(p, txt).err; } catch (e) { return false; } };
+        var changed = function () { save(); if (hooks.onWords) hooks.onWords(); };
+        var sel = function (opts2, key) { var s = h("select", {}); opts2.forEach(function (o) { s.appendChild(h("option", { value: o[0], text: o[1] })); }); s.value = st[key]; s.addEventListener("change", function () { st[key] = s.value; save(); }); return s; };
+        var area = function (key, ph) { var t = h("textarea", { rows: 2, placeholder: ph }); t.value = st[key] || ""; t.addEventListener("input", function () { st[key] = t.value; save(); }); return t; };
+        var pair = function (a, b) { return h("div", { class: "row grow", style: "gap:10px;min-height:0" }, a, b); };
+        var LANGS = [["", "Auto"], ["ka", "Georgian"], ["en", "English"], ["ru", "Russian"], ["tr", "Turkish"], ["de", "German"], ["fr", "French"], ["es", "Spanish"], ["it", "Italian"], ["uk", "Ukrainian"], ["hy", "Armenian"], ["az", "Azerbaijani"], ["ar", "Arabic"]];
+        /* ---- the API key: written once, kept in a file (and in this panel's storage) */
+        var keyInp = h("input", { type: "password", placeholder: "ElevenLabs API key", autocomplete: "off" });
+        var ls = ""; try { ls = localStorage.getItem("uk_el_key") || ""; } catch (e1) { }
+        var kf = rd(KEYF).trim();
+        keyInp.value = kf || ls;
+        if (!kf && ls) wr(KEYF, ls);
+        keyInp.addEventListener("input", function () { var v = keyInp.value.trim(); wr(KEYF, v); try { localStorage.setItem("uk_el_key", v); } catch (e2) { } });
+        /* ---- the words, each one editable (several words typed into one = they share its time; emptied = removed) */
+        var wordsBox = h("div", { class: "acwords" }), info = h("div", { class: "acinfo" });
+        var renderWords = function () {
+            wordsBox.innerHTML = "";
+            (st.words || []).forEach(function (w, i) {
+                var txt = A.show(w), inp = h("input", { type: "text", value: txt, size: Math.max(2, txt.length), class: (w.lp < -0.6 ? "low" : "") + (w.fixed ? " fixed" : "") });
+                inp.addEventListener("input", function () { inp.size = Math.max(2, inp.value.length); });
+                inp.addEventListener("change", function () {
+                    var parts = inp.value.trim().split(/\s+/).filter(Boolean), d = (w.e - w.s) / Math.max(1, parts.length);
+                    var rep = A.normalize({ words: parts.map(function (p, q) { return { text: p, start: w.s + d * q, end: w.s + d * (q + 1) }; }) });
+                    rep.forEach(function (x) { x.fixed = 1; });
+                    if (!rep.length && i > 0) st.words[i - 1].e = w.e;
+                    Array.prototype.splice.apply(st.words, [i, 1].concat(rep));
+                    changed(); renderWords();
+                });
+                wordsBox.appendChild(inp);
+            });
+            info.textContent = (st.words && st.words.length) ? st.words.length + " words" + (st.src && st.src.file ? "  -  " + st.src.file : "") : "";
+            if (wordsSec) wordsSec.style.display = (st.words && st.words.length) ? "" : "none";
+        };
+        var wordsSec = null;
+        var GB = 1024 * 1024 * 1024, tBtn = h("button", { class: "btn", text: "Transcribe" });
+        tBtn.addEventListener("click", function () {
+            if (tBtn.classList.contains("busy")) return;
+            tBtn.classList.add("busy"); status("Reading the voice layer...");
+            var tmp = null;
+            call("acSource", {}).then(function (r) {
+                if (!r.ok) throw new Error(r.error);
+                var s = r.data; s.path = decodeURIComponent(s.path || ""); s.file = decodeURIComponent(s.file || "");
+                if (s.size > 10 * GB) throw new Error("The file is larger than 10 GB.");
+                if (s.w && s.h) { st.comp = { w: s.w, h: s.h }; save(); if (hooks.onSource) hooks.onSource(s); }
+                /* a video, or a big file: After Effects writes its sound to a small WAV first (ElevenLabs takes up to 5 GB, the
+                   panel can't hold a huge file in memory, and the sound is all that is needed) */
+                var src = Promise.resolve({ path: s.path, name: s.file });
+                if (s.video || s.size > 150 * 1024 * 1024) {
+                    status("Extracting the sound of " + s.file + "...");
+                    src = call("acExtract", { path: encodeURIComponent(s.path) }).then(function (x) {
+                        if (x.ok && x.data && x.data.path) { tmp = decodeURIComponent(x.data.path); return { path: tmp, name: "voice.wav" }; }
+                        if (s.size <= 1.5 * GB) return { path: s.path, name: s.file };
+                        throw new Error("Could not extract the sound: " + (x.error || "?"));
+                    });
+                }
+                return src.then(function (f) {
+                    status("Transcribing " + s.file + "...");
+                    return A.transcribe({ path: f.path, name: f.name, key: keyInp.value.trim(), lang: st.lang, second: st.second, terms: st.terms, model: st.model });
+                }).then(function (res) {
+                    A.applyRules(res.words, st.rules);
+                    st.words = res.words; st.src = { path: s.path, file: s.file, start: s.start, stretch: s.stretch, inPoint: s.inPoint, outPoint: s.outPoint };
+                    changed(); renderWords();
+                    status(res.note || "", res.note ? "err" : "ok");
+                    if (hooks.onDone) hooks.onDone();
+                });
+            }).catch(function (e) { status(e.message || String(e), "err"); }).then(function () {
+                tBtn.classList.remove("busy");
+                if (tmp && fs) { try { fs.deleteFile(tmp); } catch (e3) { } }
+            });
+        });
+        /* Reset: the transcribed words go, a new Transcribe starts clean (the key, languages, names and styles stay) */
+        var resetBtn = h("button", { class: "btn", text: "Reset" });
+        resetBtn.addEventListener("click", function () {
+            if (st.words && st.words.length && !confirm("Clear the transcribed words?")) return;
+            tBtn.classList.remove("busy");                                  // (also frees a Transcribe that got stuck)
+            st.words = null; st.src = null;
+            renderWords(); changed(); status("");
+        });
+        wordsSec = section("Words", info, wordsBox);
+        renderWords();
+        return {
+            st: st, renderWords: renderWords,
+            rows: [row("API key", keyInp),
+                row("Language", pair(sel(LANGS, "lang"), sel([["", "Only it"]].concat(LANGS.slice(1).map(function (l) { return [l[0], "+ " + l[1]]; })), "second"))),
+                row("Model", sel([["scribe_v2", "Scribe v2"], ["scribe_v3", "Scribe v3"], ["scribe_v1", "Scribe v1"]], "model")),
+                row("Names", area("terms", "Lurpak, iPhone, ...")),
+                row("Replace", area("rules", "wrong words = right words"))],
+            buttons: row(null, h("div", { class: "row grow", style: "gap:8px;min-height:0" }, tBtn, resetBtn)),
+            words: wordsSec
+        };
+    }
+    /* the comp's own frame at the playhead (After Effects renders it) for a preview's background: done(img, gain) */
+    function compFrame(done) {
+        if (!CEP) return;
+        call("acFrame", {}).then(function (r) {
+            if (!r.ok || !r.data || !r.data.path) return;
+            var p = decodeURIComponent(r.data.path), gain = r.data.bpc === 32 ? 10 : 1;
+            return waitFile(p, 30000).then(function () {
+                var img = new Image();
+                img.onload = function () { done(img, gain, { w: r.data.w, h: r.data.h }); };
+                img.src = "file:///" + p.replace(/^\/+/, "") + "?t=" + Date.now();
+            });
+        }).catch(function () { });
+    }
+
     function pageAutoCap(cat) {
         var st = state(cat.id, { lang: "ka", second: "en", model: "scribe_v2", terms: "", rules: "", words: null, src: null, comp: null, sel: "ac1" });
-        var A = UKAutoCap, dir = fs ? userDir("autocap") : "", STY = dir + "/styles.json", KEYF = dir + "/key.txt";
+        var A = UKAutoCap, dir = fs ? userDir("autocap") : "", STY = dir + "/styles.json";
         var rd = function (p) { if (!fs) return ""; try { var r = fs.readFile(p); return r.err ? "" : String(r.data || ""); } catch (e) { return ""; } };
         var wr = function (p, txt) { if (!fs) return true; try { return !fs.writeFile(p, txt).err; } catch (e) { return false; } };
         /* ---- styles */
@@ -2168,89 +2520,12 @@
             }).catch(function () { });
         };
 
-        var sel = function (opts2, key) { var s = h("select", {}); opts2.forEach(function (o) { s.appendChild(h("option", { value: o[0], text: o[1] })); }); s.value = st[key]; s.addEventListener("change", function () { st[key] = s.value; save(); }); return s; };
-        var area = function (key, ph) { var t = h("textarea", { rows: 2, placeholder: ph }); t.value = st[key] || ""; t.addEventListener("input", function () { st[key] = t.value; save(); }); return t; };
         var pair = function (a, b) { return h("div", { class: "row grow", style: "gap:10px;min-height:0" }, a, b); };
-        var LANGS = [["", "Auto"], ["ka", "Georgian"], ["en", "English"], ["ru", "Russian"], ["tr", "Turkish"], ["de", "German"], ["fr", "French"], ["es", "Spanish"], ["it", "Italian"], ["uk", "Ukrainian"], ["hy", "Armenian"], ["az", "Azerbaijani"], ["ar", "Arabic"]];
-        /* ---- the API key: written once, kept in a file (and in this panel's storage) */
-        var keyInp = h("input", { type: "password", placeholder: "ElevenLabs API key", autocomplete: "off" });
-        var ls = ""; try { ls = localStorage.getItem("uk_el_key") || ""; } catch (e1) { }
-        var kf = rd(KEYF).trim();
-        keyInp.value = kf || ls;
-        if (!kf && ls) wr(KEYF, ls);
-        keyInp.addEventListener("input", function () { var v = keyInp.value.trim(); wr(KEYF, v); try { localStorage.setItem("uk_el_key", v); } catch (e2) { } });
-
-        /* ---- the words, each one editable (several words typed into one = they share its time; emptied = removed) */
-        var wordsBox = h("div", { class: "acwords" }), info = h("div", { class: "acinfo" });
-        var renderWords = function () {
-            wordsBox.innerHTML = "";
-            (st.words || []).forEach(function (w, i) {
-                var txt = A.show(w), inp = h("input", { type: "text", value: txt, size: Math.max(2, txt.length), class: (w.lp < -0.6 ? "low" : "") + (w.fixed ? " fixed" : "") });
-                inp.addEventListener("input", function () { inp.size = Math.max(2, inp.value.length); });
-                inp.addEventListener("change", function () {
-                    var parts = inp.value.trim().split(/\s+/).filter(Boolean), d = (w.e - w.s) / Math.max(1, parts.length);
-                    var rep = A.normalize({ words: parts.map(function (p, q) { return { text: p, start: w.s + d * q, end: w.s + d * (q + 1) }; }) });
-                    rep.forEach(function (x) { x.fixed = 1; });
-                    if (!rep.length && i > 0) st.words[i - 1].e = w.e;
-                    Array.prototype.splice.apply(st.words, [i, 1].concat(rep));
-                    upd(); renderWords();
-                });
-                wordsBox.appendChild(inp);
-            });
-            info.textContent = (st.words && st.words.length) ? st.words.length + " words" + (st.src && st.src.file ? "  -  " + st.src.file : "") : "";
-        };
-        var GB = 1024 * 1024 * 1024, tBtn = h("button", { class: "btn", text: "Transcribe" });
-        tBtn.addEventListener("click", function () {
-            if (tBtn.classList.contains("busy")) return;
-            tBtn.classList.add("busy"); status("Reading the voice layer...");
-            var tmp = null;
-            call("acSource", {}).then(function (r) {
-                if (!r.ok) throw new Error(r.error);
-                var s = r.data; s.path = decodeURIComponent(s.path || ""); s.file = decodeURIComponent(s.file || "");
-                if (s.size > 10 * GB) throw new Error("The file is larger than 10 GB.");
-                if (s.w && s.h) { st.comp = { w: s.w, h: s.h }; shape(); }
-                /* a video, or a big file: After Effects writes its sound to a small WAV first (ElevenLabs takes up to 5 GB, the
-                   panel can't hold a huge file in memory, and the sound is all that is needed) */
-                var src = Promise.resolve({ path: s.path, name: s.file });
-                if (s.video || s.size > 150 * 1024 * 1024) {
-                    status("Extracting the sound of " + s.file + "...");
-                    src = call("acExtract", { path: encodeURIComponent(s.path) }).then(function (x) {
-                        if (x.ok && x.data && x.data.path) { tmp = decodeURIComponent(x.data.path); return { path: tmp, name: "voice.wav" }; }
-                        if (s.size <= 1.5 * GB) return { path: s.path, name: s.file };
-                        throw new Error("Could not extract the sound: " + (x.error || "?"));
-                    });
-                }
-                return src.then(function (f) {
-                    status("Transcribing " + s.file + "...");
-                    return A.transcribe({ path: f.path, name: f.name, key: keyInp.value.trim(), lang: st.lang, second: st.second, terms: st.terms, model: st.model });
-                }).then(function (res) {
-                    A.applyRules(res.words, st.rules);
-                    st.words = res.words; st.src = { path: s.path, file: s.file, start: s.start, stretch: s.stretch, inPoint: s.inPoint, outPoint: s.outPoint };
-                    upd(); renderWords(); player.t = 0;
-                    status(res.note || "", res.note ? "err" : "ok");
-                    grabFrame();
-                });
-            }).catch(function (e) { status(e.message || String(e), "err"); }).then(function () {
-                tBtn.classList.remove("busy");
-                if (tmp && fs) { try { fs.deleteFile(tmp); } catch (e3) { } }
-            });
-        });
-        /* Reset: the transcribed words go, a new Transcribe starts clean (the key, languages, names and styles stay) */
-        var resetBtn = h("button", { class: "btn", text: "Reset" });
-        resetBtn.addEventListener("click", function () {
-            if (st.words && st.words.length && !confirm("Clear the transcribed words?")) return;
-            tBtn.classList.remove("busy");                                  // (also frees a Transcribe that got stuck)
-            st.words = null; st.src = null; save();
-            renderWords(); player.t = 0; upd(); status("");
-        });
-        view.appendChild(section("Voice", h("div", { class: "card" },
-            row("API key", keyInp),
-            row("Language", pair(sel(LANGS, "lang"), sel([["", "Only it"]].concat(LANGS.slice(1).map(function (l) { return [l[0], "+ " + l[1]]; })), "second"))),
-            row("Model", sel([["scribe_v2", "Scribe v2"], ["scribe_v3", "Scribe v3"], ["scribe_v1", "Scribe v1"]], "model")),
-            row("Names", area("terms", "Lurpak, iPhone, ...")),
-            row("Replace", area("rules", "wrong words = right words")),
-            row(null, h("div", { class: "row grow", style: "gap:8px;min-height:0" }, tBtn, resetBtn)))));
-        view.appendChild(section("Words", info, wordsBox));
+        /* the voice (the same as in Captions): key, languages, model, names, replace rules, the words */
+        var V = voiceKit({ onWords: function () { upd(); player.t = 0; }, onSource: function () { shape(); }, onDone: function () { grabFrame(); } });
+        var renderWords = V.renderWords;
+        view.appendChild(section("Voice", h("div", { class: "card" }, V.rows, V.buttons)));
+        view.appendChild(V.words);
 
         /* ---- the styles: tiles (... = Duplicate / Save / Delete), Save all; the selected one's settings below */
         var grid = h("div", { class: "grid acstyles" }), ctl = h("div", {}), menu = null;

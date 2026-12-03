@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>fonts</title>
+<style>body{background:#202020;color:#fff;margin:10px;font-size:13px;font-family:sans-serif} .r{display:flex;gap:16px;align-items:baseline;border-bottom:1px solid #333;padding:4px 0} .n{width:260px;color:#aaa;flex:none} .s{font-size:40px;white-space:nowrap}</style></head>
+<body><div id="out"></div>
+<script>
+var F = [["BPG Nino Mtavruli", 700], ["CrocoSansCAPS", 900], ["Helvetica Neue LT GEO 85 Mt", 400], ["Helvetica Neue LT GEO 75 Mt", 400], ["Helvetica Neue LT GEO 85 Nus", 400], ["Helvetica Neue LT GEO 95 Nus", 400],
+    ["Helvetica Neue LT GEO 75 Nus", 400], ["BPG Glaho", 400], ["FiraGO", 800], ["FiraGO", 700], ["Noto Sans Georgian", 800], ["Noto Sans Georgian", 900], ["Sylfaen", 700]];
+var T = "რასაც არ უნდა ეძებდე Lurpak 40%";
+var o = document.getElementById("out");
+F.forEach(function (f) {
+    var r = document.createElement("div"); r.className = "r";
+    r.innerHTML = '<div class="n">' + f[0] + " " + f[1] + '</div><div class="s" style="font-family:\'' + f[0] + '\';font-weight:' + f[1] + '">' + T + "</div>";
+    o.appendChild(r);
+});
+</script></body></html>

@@ -234,6 +234,42 @@ input[type=password]:focus { border-color: var(--line-3); box-shadow: 0 0 0 3px 
 .acwords input.fixed { border-color: #3f7d55; }
 .acinfo { color: var(--muted); font-size: 11px; padding: 0 0 6px; }
 
+/* captions: Text 1, 2 ... - a style linked to the whole text colours its left edge, words linked to a style are
+   marked behind the letters (a backdrop that copies the text box exactly) */
+.ctfields .row { align-items: flex-start; }
+.ctfields .row .name { padding-top: 14px; }
+.ctfield { flex: 1; min-width: 0; padding: 6px 0; }
+.ctmain { display: flex; gap: 6px; align-items: flex-start; }
+.ctwrap { position: relative; flex: 1; min-width: 0; background: var(--bg-deep); border: 1px solid var(--line-2); border-left: 3px solid var(--ct, var(--line-2)); border-radius: var(--radius-s); transition: border-color .15s, box-shadow .25s; }
+.ctwrap:focus-within { border-color: var(--line-3); border-left-color: var(--ct, var(--line-3)); }
+.ctback, .ctwrap textarea.ctarea { line-height: 1.5; padding: 7px 9px; margin: 0; white-space: pre-wrap; overflow-wrap: break-word; word-wrap: break-word; letter-spacing: normal; box-sizing: border-box; }
+.ctback { position: absolute; inset: 0; color: transparent; pointer-events: none; overflow: hidden; }
+.ctback mark { color: transparent; border-radius: 3px; }
+.ctwrap textarea.ctarea { position: relative; display: block; width: 100%; background: transparent; border: 0; border-radius: 0; resize: none; overflow: hidden; min-height: 40px; color: var(--text); }
+.ctside { display: flex; flex-direction: column; gap: 4px; }
+.ctbtn { width: 26px; height: 26px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface-2); color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; transition: background .15s, color .15s, border-color .15s; }
+.ctbtn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ctbtn:hover { color: var(--text); background: var(--surface-3); }
+.ctbtn.on { color: var(--primary-ink); background: var(--primary); border-color: transparent; }
+.ctchips { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 6px; }
+.ctchips:empty { display: none; }
+.ctchip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 3px 0 7px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line-2); font-size: 10.5px; color: var(--text-2); max-width: 100%; }
+.ctchip > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctchip i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ctchip .ctx { width: 16px; height: 16px; border: 0; padding: 0; border-radius: 50%; background: transparent; color: var(--faint); display: grid; place-items: center; cursor: pointer; }
+.ctchip .ctx svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.ctchip .ctx:hover { color: var(--text); background: rgba(255, 255, 255, .08); }
+.ctchip.time, .ctchip.miss { cursor: pointer; padding-right: 7px; font-variant-numeric: tabular-nums; }
+.ctchip.time:hover { border-color: var(--line-3); color: var(--text); }
+.ctchip.miss { color: #ff9b8f; border-color: rgba(255, 110, 95, .45); }
+.ctfield.flash .ctwrap { box-shadow: 0 0 0 2px var(--ct, rgba(255, 255, 255, .5)); }
+.ctadd { display: inline-flex; align-items: center; gap: 5px; }
+.ctadd svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* linking: the style tiles wait for a pick */
+.section.linking .preset canvas { box-shadow: 0 0 0 1px rgba(255, 255, 255, .45); }
+.section.linking .preset:hover canvas { box-shadow: 0 0 0 2px #ffffff; }
+.section.linking .preset { cursor: copy; }
+
 /* auto captions: style tiles with a ... menu (Duplicate / Save / Delete), a dot when changed and not saved */
 .acbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .acbar .label { margin: 0; }
