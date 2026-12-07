@@ -1,0 +1,1 @@
+new Promise(function (r) { window.__adobe_cep__.evalScript("$.global.ACMS_STEP = 'build'; $.evalFile(new File('D:/Projects/Codex/tools/ae-test/t_acms.jsx'))", function (res) { r(String(res)); }); })

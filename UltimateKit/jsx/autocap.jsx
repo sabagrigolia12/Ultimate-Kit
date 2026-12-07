@@ -101,6 +101,16 @@ UK.api.acExtract = function (a) {
 };
 
 UK.AC.q = function (s) { return '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'; };
+/* the first controls of a captions null: "Position" (where all the captions sit, in comp pixels; its crosshair can be
+   dragged in the viewer) and "Scale" (%), so every caption and its boxes move and grow together. They drive the null
+   everything hangs on; its own Scale still works on top of them. Also used by Captions' "Text Captions" null. */
+UK.AC.moveScale = function (N) {
+    var P0 = UK.pos(N).value;
+    UK.pointCtl(N, "Position", [P0[0], P0[1]]);
+    UK.slider(N, "Scale", 100);
+    UK.pos(N).expression = 'var p = effect("Position")(1), v = value;\nv.length > 2 ? [p[0], p[1], v[2]] : [p[0], p[1]];';
+    UK.scale(N).expression = 'var s = effect("Scale")(1) / 100, v = value;\nv.length > 2 ? [v[0] * s, v[1] * s, v[2]] : [v[0] * s, v[1] * s];';
+};
 UK.AC.box = function (comp, name, N) {
     var B = UK.shapeLayer(comp, name), g = UK.group(UK.root(B), "Box");
     UK.addRect(UK.vecs(g), [100, 100], null, 0, "Rect");
@@ -172,6 +182,7 @@ UK.api.autoCaption = function (a) {
         N.name = nN; N.comment = UK.AC.TAG; N.label = 2;
         var NA = UK.anchor(N).value;
         UK.pos(N).setValue([comp.width * num(a.posX, 50) / 100, comp.height * num(a.posY, 72) / 100]);
+        UK.AC.moveScale(N);
         UK.checkCtl(N, "Highlight", on(a.hl, false));
         UK.colorCtl(N, "Highlight Color", a.hlColor || "#FFD60A");
         UK.slider(N, "Word Scale", num(a.scale, 100));

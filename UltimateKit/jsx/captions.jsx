@@ -551,6 +551,8 @@ UK.api.capTexts = function (a) {
         for (i = 0; i < titles.length; i++) { var Ls = UK.CT.title(comp, titles[i], a, fs, fd, W, H); for (k = 0; k < Ls.length; k++) made.push(Ls[k]); }
         var N = comp.layers.addNull(comp.duration);
         N.name = nN; N.comment = UK.CT.TAG; N.label = 2;
+        UK.pos(N).setValue([W / 2, H * Number(a.posY) / 100]);         // (on the line the texts sit on: they scale round it)
+        UK.AC.moveScale(N);                                             // "Position" + "Scale": all the texts at once
         for (k = 0; k < made.length; k++) if (!made[k].parent) made[k].parent = N;
         /* order: the null, then the titles in the order they are said */
         var prev = N;
