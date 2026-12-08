@@ -1113,6 +1113,7 @@ UK.api.text = function (a) {
             var W = wraps[w], ic = W.source, IL = UK.TX.wrapText(ic);
             if (!IL) continue;
             UK.selectOnly(ic, [IL]);
+            UK.TX.capLook(IL, a);
             UK.TX.egp(ic, IL, UK.TX.applyOne(a, preset, ic, IL, cti - W.startTime, false, dIn, dOut, hold, accent, mode));
             W.inPoint = IL.inPoint + W.startTime; W.outPoint = IL.outPoint + W.startTime;
             res.push(IL.name); outer.push(W);
@@ -1139,6 +1140,7 @@ UK.api.text = function (a) {
     var done = [], sel = [];
     for (var i = 0; i < targets.length; i++) {
         var L = targets[i];
+        UK.TX.capLook(L, a);
         var xo = UK.TX.applyOne(a, preset, comp, L, cti, isNew, dIn, dOut, hold, accent, mode);
         done.push(L.name);
         // presets that build extra layers (echoes, sparkle, markers...) are tidied into one precomp,
@@ -1150,6 +1152,21 @@ UK.api.text = function (a) {
     }
     UK.selectOnly(comp, sel);
     return { layers: done };
+};
+/* a caption style's look under the animation (Captions: a text animation's "Look", a.look + a.lookOpts { colors,
+   font, glow }): the look's font, colours, gradient, glow, shadow ("Cap ..." effects, jsx/captions.jsx), the text kept
+   where it was. No look: whatever look the layer has stays. */
+UK.TX.capLook = function (L, a) {
+    var K = a.look && UK.CAP && typeof UK_CAP !== "undefined" ? UK_CAP.find(UK_CAP.LOOKS, a.look) : null;
+    if (!K) return;
+    var o = a.lookOpts || {}, t = (L.inPoint + L.outPoint) / 2, c0 = null;
+    try { var r0 = L.sourceRectAtTime(t, false); if (r0.width > 0) c0 = UK.toParent(L, [r0.left + r0.width / 2, r0.top + r0.height / 2], t); } catch (e0) { }
+    UK.CAP.style(L, K, { colors: o.colors, fx: true, font: o.font !== false, accW: [], glow: o.glow === undefined ? 100 : Number(o.glow) });
+    if (!c0) return;
+    try {
+        var r1 = L.sourceRectAtTime(t, false), c1 = UK.toParent(L, [r1.left + r1.width / 2, r1.top + r1.height / 2], t);
+        if (Math.abs(c1[0] - c0[0]) > 0.5 || Math.abs(c1[1] - c0[1]) > 0.5) UK.shiftPos(L, [c0[0] - c1[0], c0[1] - c1[1]]);
+    } catch (e1) { }
 };
 UK.TX.applyOne = function (a, preset, comp, L, cti, isNew, dIn, dOut, hold, accent, mode) {
     /* where the text is now (the centre of its box, in its parent's space) - a preset must not move it */

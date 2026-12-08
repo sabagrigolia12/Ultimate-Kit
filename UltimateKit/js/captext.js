@@ -168,12 +168,43 @@ var UKCapText = (function () {
         });
         return out;
     }
+    /* one title from its words (each with t, look, acc, line, ts, te): its lines (own breaks, then wrapped), the look's
+       own accent when nothing was linked by hand, the pieces of one look side by side */
+    function titleOf(key, sw, explicit, o) {
+        var L = lines(sw, o.measure || function (t) { return t.length * 10; }, o.maxW || 1e9);
+        if (!explicit && !U.isSaas(sw[0].look)) {
+            var K = U.look(sw[0].look), str = L.map(function (ln) { return ln.map(function (w) { return w.t; }).join(" "); }).join("\r");
+            U.accRanges(str, K.acc).forEach(function (r) { for (var q = r[0]; q < r[1] && q < sw.length; q++) sw[q].acc = 1; });
+        }
+        return {
+            key: key, t0: sw[0].ts, t1: sw[sw.length - 1].te, last: sw[sw.length - 1].ts,
+            lines: L.map(function (ln) {
+                var runs = [];
+                ln.forEach(function (w) {
+                    var r = runs[runs.length - 1];
+                    if (!r || r.look !== w.look) { r = { look: w.look, words: [] }; runs.push(r); }
+                    r.words.push({ t: w.t, ts: w.ts, te: w.te, acc: w.acc });
+                });
+                return { runs: runs };
+            })
+        };
+    }
+    /* how long each stays: Hold after its last word, but it is GONE before the next one starts coming in (the next one
+       comes in 1 frame before its first word: lead), so two texts never show at once */
+    function timing(titles, o) {
+        var byTime = titles.slice().sort(function (x, y) { return x.t0 - y.t0; }), hold = o.hold === undefined ? 1 : o.hold, lead = o.lead === undefined ? 0.03 : o.lead;
+        byTime.forEach(function (T, i) {
+            var next = byTime[i + 1] ? byTime[i + 1].t0 - lead : 1e9;
+            T.tOut = Math.min(Math.max(T.t1, T.last + 0.1) + hold, next);
+            if (T.tOut <= T.t0) T.tOut = Math.min(next, T.t0 + 0.1);
+        });
+        return titles;
+    }
     /* fields + transcript -> { titles, report: [{ f (field index), n (sentence), found, t0, s, e }] }
        o: { defLook, measure, maxW, hold (s after the last word), lead (s before each word) } */
     function build(fields, words, o) {
         o = o || {};
         var B = (words || []).map(function (w) { return norm(w.t); }), titles = [], report = [], after = -1;
-        var measure = o.measure || function (t) { return t.length * 10; }, maxW = o.maxW || 1e9;
         (fields || []).forEach(function (f, fi) {
             parse(f, o.defLook).forEach(function (S, si) {
                 var P = place(S.words, words || [], B, after);
@@ -181,34 +212,25 @@ var UKCapText = (function () {
                 if (!P.found) return;
                 after = P.j1;
                 var sw = S.words.map(function (w, k) { return { t: w.t, look: w.look, acc: w.acc, line: w.line, ts: P.times[k].ts, te: P.times[k].te }; });
-                var L = lines(sw, measure, maxW);
-                /* a sentence of one look, nothing linked by hand: the look's own accent (its line / word rule) */
-                if (!S.explicit && !U.isSaas(sw[0].look)) {
-                    var K = U.look(sw[0].look), str = L.map(function (ln) { return ln.map(function (w) { return w.t; }).join(" "); }).join("\r");
-                    U.accRanges(str, K.acc).forEach(function (r) { for (var q = r[0]; q < r[1] && q < sw.length; q++) sw[q].acc = 1; });
-                }
-                titles.push({
-                    key: fi + "." + si, t0: P.t0, t1: P.t1,
-                    lines: L.map(function (ln) {
-                        var runs = [];
-                        ln.forEach(function (w) {
-                            var r = runs[runs.length - 1];
-                            if (!r || r.look !== w.look) { r = { look: w.look, words: [] }; runs.push(r); }
-                            r.words.push({ t: w.t, ts: w.ts, te: w.te, acc: w.acc });
-                        });
-                        return { runs: runs };
-                    })
-                });
+                titles.push(titleOf(fi + "." + si, sw, S.explicit, o));
             });
         });
-        /* how long each stays: Hold after its last word, but it makes way for the next one (leaving as that one arrives,
-           like the reference reels' cross-fade), and its last word is read for at least a moment */
-        var byTime = titles.slice().sort(function (x, y) { return x.t0 - y.t0; }), hold = o.hold === undefined ? 1 : o.hold;
-        byTime.forEach(function (T, i) {
-            var next = byTime[i + 1] ? byTime[i + 1].t0 + 0.15 : 1e9;
-            T.tOut = Math.max(T.t1 + 0.35, Math.min(T.t1 + Math.max(hold, 0.35), next));
+        return { titles: timing(titles, o), report: report };
+    }
+    /* the whole transcript in one look, one title per caption (groups of words: UKAutoCap.group) -> { titles, report }
+       commas, question and exclamation marks stay with their words, full stops go */
+    function fromWords(words, groups, o) {
+        o = o || {};
+        var titles = [];
+        (groups || []).forEach(function (g, gi) {
+            var sw = [];
+            for (var k = g.i0; k < g.i1; k++) {
+                var w = words[k], p = String(w.p || "").replace(/[^,?!]/g, "");
+                sw.push({ t: w.t + p, look: o.defLook, acc: 0, line: 0, ts: w.s, te: w.e });
+            }
+            if (sw.length) titles.push(titleOf("w." + gi, sw, false, o));
         });
-        return { titles: titles, report: report };
+        return { titles: timing(titles, o), report: [] };
     }
     /* every look a set of titles uses */
     function looksOf(titles) {
@@ -227,5 +249,5 @@ var UKCapText = (function () {
         });
         return out;
     }
-    return { norm: norm, sim: sim, parse: parse, align: align, place: place, build: build, looksOf: looksOf, fakeWords: fakeWords };
+    return { norm: norm, sim: sim, parse: parse, align: align, place: place, build: build, fromWords: fromWords, timing: timing, looksOf: looksOf, fakeWords: fakeWords };
 })();

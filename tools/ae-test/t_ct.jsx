@@ -30,6 +30,28 @@
             var E = errs(C);
             log.push("expressions " + E.n + ", problems " + E.bad.length + (E.bad.length ? " | " + E.bad.join(" ; ") : ""));
         }
+        /* strict timing: each title (its layers share an out point) comes in at most 2 frames before its first word (its
+           first marker), and is gone before the next one comes in */
+        if (step === "build" || step === "timing") {
+            var C4 = find(NM), fd4 = C4.frameDuration, groups = {}, keys = [], bad2 = [], early = [], lateN = 0;
+            for (i = 1; i <= C4.numLayers; i++) {
+                var L4 = C4.layer(i);
+                if (!(L4 instanceof TextLayer) || L4.comment !== UK.CT.TAG) continue;
+                var k4 = String(Math.round(L4.outPoint / fd4)), mk = L4.property("ADBE Marker");
+                if (!groups[k4]) { groups[k4] = { inP: 1e9, outP: L4.outPoint, t0: 1e9 }; keys.push(k4); }
+                groups[k4].inP = Math.min(groups[k4].inP, L4.inPoint);
+                if (mk.numKeys) groups[k4].t0 = Math.min(groups[k4].t0, mk.keyTime(1));
+            }
+            keys.sort(function (x, y) { return Number(x) - Number(y); });
+            for (i = 0; i < keys.length; i++) {
+                var G = groups[keys[i]], ef = (G.t0 - G.inP) / fd4;
+                early.push(ef.toFixed(2));
+                if (ef > 2 + 1e-3) bad2.push("title " + (i + 1) + " comes in " + ef.toFixed(2) + " frames early");
+                if (ef < -1e-3) lateN++;
+                if (i + 1 < keys.length && G.outP > groups[keys[i + 1]].inP + 1e-6) bad2.push("titles " + (i + 1) + "/" + (i + 2) + " overlap " + ((G.outP - groups[keys[i + 1]].inP) / fd4).toFixed(2) + " frames");
+            }
+            log.push("timing: " + keys.length + " titles, frames early " + early.join(" ") + (lateN ? ", " + lateN + " late" : "") + " | " + (bad2.length ? bad2.join(" ; ") : "strict: ok"));
+        }
         if (step === "info" || step === "build") {
             var C1 = find(NM);
             for (i = 1; i <= C1.numLayers; i++) {
@@ -64,6 +86,18 @@
                     log.push("classic " + c.id + ": " + rr.anim + " | " + Lc.name + " | font " + tdc.font + " | fill " + tdc.fillColor.join(",") + " | caps " + tdc.fontCapsOption + " | fx " + fl.join(", ") + " | animators " + al.join(", ") + " | " + Lc.inPoint.toFixed(2) + "-" + Lc.outPoint.toFixed(2));
                 } catch (eC) { log.push("classic " + c.id + ": ERROR " + eC.message + " line " + eC.line); }
             }
+            /* a SaaS Text animation with a caption style's look under it (Captions: a text animation's "Look") */
+            try {
+                for (q = 1; q <= C3.numLayers; q++) C3.layer(q).selected = false;
+                C3.time = 9.5;
+                var K4 = UK_CAP.look("cp04"), rt = UK.api.text({ _comp: C3, id: "tx01", mode: "both", inDur: 0.8, outDur: 0.5, hold: 1.5, text: "Motion Made Simple", accent: "#7C5CFF",
+                    look: "cp04", lookOpts: { colors: UK_CAP.colors(K4, {}), fx: true, font: true, glow: 100 } });
+                var Lt = C3.selectedLayers[0], tdt = Lt.property("ADBE Text Properties").property("ADBE Text Document").value, fxt = Lt.property("ADBE Effect Parade"), flt = [];
+                for (q = 1; q <= fxt.numProperties; q++) flt.push(fxt.property(q).name);
+                var At = Lt.property("ADBE Text Properties").property("ADBE Text Animators"), alt = [];
+                for (q = 1; q <= At.numProperties; q++) alt.push(At.property(q).name);
+                log.push("saas + look tx01/cp04: " + (rt.layers || []).join(",") + " | " + Lt.name + " | font " + tdt.font + " | fill " + tdt.fillColor.join(",") + " | fx " + flt.join(", ") + " | animators " + alt.join(", ") + " | " + Lt.inPoint.toFixed(2) + "-" + Lt.outPoint.toFixed(2));
+            } catch (eT) { log.push("saas + look: ERROR " + eT.message + " line " + eT.line); }
             var E3 = errs(C3);
             log.push("expressions " + E3.n + ", problems " + E3.bad.length + (E3.bad.length ? " | " + E3.bad.join(" ; ") : ""));
         }
@@ -78,7 +112,8 @@
                 for (q = app.project.numItems; q >= 1; q--) {
                     var it = app.project.item(q);
                     if (bf[it.id]) continue;
-                    if (it instanceof CompItem && /^WR_ct_/.test(it.name)) { gone.push("comp " + it.name); it.remove(); continue; }
+                    if (it instanceof CompItem && (/^WR_ct_/.test(it.name) || / \(UK\)$/.test(it.name))) { gone.push("comp " + it.name); it.remove(); continue; }
+                    if (pass >= 2 && it instanceof FolderItem && it.numItems === 0 && it.name === "Text") { gone.push("folder " + it.name); it.remove(); continue; }
                     if (pass >= 1 && it instanceof FootageItem && it.usedIn.length === 0 && it.mainSource instanceof SolidSource) { gone.push("solid " + it.name); it.remove(); continue; }
                     if (pass >= 2 && it instanceof FolderItem && it.numItems === 0 && /^(Solids)$/.test(it.name)) { gone.push("folder " + it.name); it.remove(); }
                 }

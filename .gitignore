@@ -15,3 +15,5 @@ __pycache__/
 *.pyc
 # local Claude Code permissions
 .claude/settings.local.json
+# local copy of the plugin before Auto Captions was merged into Captions (the git tag checkpoint-before-caption-merge holds the same)
+backups/UltimateKit_before_caption_merge/

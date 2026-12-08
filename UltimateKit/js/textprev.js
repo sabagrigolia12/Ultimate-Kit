@@ -308,7 +308,7 @@ var UKTextPrev = (function () {
         var S = GEN[look] ? stateGen(L, look, phase === "gone" ? "out" : phase, phase === "gone" ? 1 : u, ctx) : special(L, look, phase === "gone" ? "out" : phase, phase === "gone" ? 1 : u, ctx, spec);
         if (!S) S = whole(L, function (st) { return st; });
         if (phase === "gone") for (var q = 0; q < S.length; q++) S[q].op = 0;
-        var acc = hex(o.accent || "#8B7CFF"), i;
+        var acc = hex(o.accent || "#8B7CFF"), BASE = o.base ? hex(o.base) : WHITE, i;    // (o.base: the text colour, Captions' looks)
         g.save();
         if (S.groupScale) { g.translate(L.cx, L.cy); g.scale(S.groupScale, S.groupScale); g.translate(-L.cx, -L.cy); }
         if (S.echo && phase !== "hold" && phase !== "gone") {
@@ -328,7 +328,7 @@ var UKTextPrev = (function () {
             g.save(); g.translate(L.cx, L.chars[0].y + s0.dy); g.globalAlpha = cl(s0.op, 0, 1);
             if (s0.blur > 0.3) g.filter = "blur(" + s0.blur.toFixed(1) + "px)";
             if (s0.glow) { g.shadowColor = mix(acc, acc, 0); g.shadowBlur = L.fs * 0.5 * s0.glow; }
-            g.fillStyle = mix(WHITE, acc, cl(s0.col, 0, 1)); g.fillText(S.countText, 0, 0); g.restore();
+            g.fillStyle = mix(BASE, acc, cl(s0.col, 0, 1)); g.fillText(S.countText, 0, 0); g.restore();
             g.restore();
             return;
         }
@@ -343,7 +343,7 @@ var UKTextPrev = (function () {
             g.globalAlpha = cl(st.op, 0, 1);
             if (st.blur > 0.3) g.filter = "blur(" + st.blur.toFixed(1) + "px)";
             if (st.glow) { g.shadowColor = mix(acc, acc, 0); g.shadowBlur = L.fs * 0.5 * st.glow; }
-            var base0 = st.grey ? [WHITE[0] + (GREY[0] - WHITE[0]) * st.grey, WHITE[1] + (GREY[1] - WHITE[1]) * st.grey, WHITE[2] + (GREY[2] - WHITE[2]) * st.grey] : WHITE;
+            var base0 = st.grey ? [BASE[0] + (GREY[0] - BASE[0]) * st.grey, BASE[1] + (GREY[1] - BASE[1]) * st.grey, BASE[2] + (GREY[2] - BASE[2]) * st.grey] : BASE;
             g.fillStyle = mix(base0, acc, cl(st.col, 0, 1));
             var ch = st.glyph || c.ch;
             if (st.count !== undefined && /[0-9]/.test(c.ch)) ch = String(Math.floor(st.count * 9.99 * (1 + i)) % 10);

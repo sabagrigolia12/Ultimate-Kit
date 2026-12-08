@@ -291,7 +291,9 @@
        numbering), your own presets (+ tile), Edit (drag to reorder, delete your own), hover preview.
        o: { draw(cv, p) still thumbnail, anim(cv, p, t) animated frame (hover), onPick(p),
             onHover(p | null), filter(p) extra filter (e.g. a pack),
-            onCarry(p, tile) a tile dragged out of the panel: returns { drop(), cancel() } }   */
+            onCarry(p, tile) a tile dragged out of the panel: returns { drop(), cancel() },
+            menu(p, tile) a "..." menu on the tile: [[label, fn, disabled, danger], ...] or null,
+            dirty(p) a dot after the name (changed, not saved), cls(p) more classes for the tile }   */
     function library(cat, st, o) {
         STORE.fav = STORE.fav || {}; STORE.order = STORE.order || {};
         var favs = STORE.fav[cat.id] = STORE.fav[cat.id] || [];
@@ -346,8 +348,26 @@
                 var cv = h("canvas"), fav = favs.indexOf(p.id) >= 0;
                 var star = h("button", { class: "star" + (fav ? " on" : ""), title: fav ? "Remove from favourites" : "Add to favourites", html: svgIcon("star") });
                 var del = p.custom ? h("button", { class: "del", title: "Delete this preset", html: svgIcon("x") }) : null;
-                var tile = h("div", { class: "preset" + (st.sel === p.id ? " on" : "") + (p.custom ? " custom" : ""), title: p.name, "data-id": p.id },
+                var tile = h("div", { class: "preset" + (st.sel === p.id ? " on" : "") + (p.custom ? " custom" : "") + (o.dirty && o.dirty(p) ? " dirty" : "") + (o.cls ? " " + (o.cls(p) || "") : ""), title: p.name, "data-id": p.id },
                     cv, star, del, h("div", { class: "pn", html: "<b>" + num + "</b>" + p.name.replace(/</g, "&lt;") }));
+                if (o.menu && o.menu(p, tile)) {
+                    var dots = h("button", { class: "dots", title: "More", html: '<svg viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg>' });
+                    dots.addEventListener("click", function (e) {
+                        e.stopPropagation();
+                        var open = tile.querySelector(".acmenu");
+                        Array.prototype.forEach.call(document.querySelectorAll(".acmenu"), function (m) { m.remove(); });
+                        if (open) return;
+                        var menu = h("div", { class: "acmenu" });
+                        (o.menu(p, tile) || []).forEach(function (it) {
+                            var b = h("button", { text: it[0], class: it[3] ? "danger" : "" });
+                            if (it[2]) b.setAttribute("disabled", "");
+                            b.addEventListener("click", function (e2) { e2.stopPropagation(); menu.remove(); it[1](); });
+                            menu.appendChild(b);
+                        });
+                        tile.appendChild(menu);
+                    });
+                    tile.appendChild(dots);
+                }
                 star.addEventListener("click", function (e) {
                     e.stopPropagation();
                     var k = favs.indexOf(p.id);
@@ -511,9 +531,59 @@
     /* Flag Wave (jsx/wave.jsx, from the user's tutorial reel) */
     var WAVES = [{ id: "fw01", name: "Flag Wave", look: "flag" }];
     /* Captions (shared/captions.js: caption / title styles with their entrances; jsx/captions.jsx builds them) */
-    /* + every SaaS Text animation ("ta_" + its id), so a text can be linked to any of the plugin's text animations (they
-       stay in SaaS Text as well) */
-    var CAPS = UK_CAP.LOOKS.map(function (l) { return { id: l.id, name: l.name }; }).concat(C.textSaas.map(function (p) { return { id: UK_CAP.TA + p.id, name: p.name, saas: p }; }));
+    /* the Auto Caption styles (Auto Captions merged into Captions): the ready-made ones (UKAutoCap.PRESETS) and the user's
+       own, in <userData>/UltimateKit/autocap/styles.json { list: [{ id, name, s }], drafts: { id: s } } (a draft = changed,
+       not saved yet; the browser preview keeps them in STORE.acStyles) */
+    var ACLIB = (function () {
+        var A = UKAutoCap, lib = null, saveT = 0;
+        var file = function () { return userDir("autocap") + "/styles.json"; };
+        var seed = function () { return A.PRESETS.map(function (p) { return { id: p.id, name: p.name, s: A.style(p.s) }; }); };
+        var load = function () {
+            if (lib) return lib;
+            try {
+                if (fs) { var r = fs.readFile(file()); lib = r.err ? null : JSON.parse(String(r.data || "null")); }
+                else lib = STORE.acStyles ? JSON.parse(JSON.stringify(STORE.acStyles)) : null;
+            } catch (e) { lib = null; }
+            if (!lib || !lib.list || !lib.list.length) lib = { list: seed(), drafts: {} };
+            lib.drafts = lib.drafts || {};
+            return lib;
+        };
+        var persist = function () {
+            clearTimeout(saveT);
+            saveT = setTimeout(function () {
+                if (fs) { var bad = false; try { bad = !!fs.writeFile(file(), JSON.stringify(lib)).err; } catch (e) { bad = true; } if (bad) status("Could not save the styles file", "err"); }
+                else { STORE.acStyles = lib; save(); }
+            }, 250);
+        };
+        var item = function (id) { var L = load().list; for (var i = 0; i < L.length; i++) if (L[i].id === id) return L[i]; return null; };
+        var styleOf = function (p) { return A.style(load().drafts[p.id] || p.s); };
+        var commit = function (id) { var p = item(id); if (p && lib.drafts[id]) { p.s = A.style(lib.drafts[id]); delete lib.drafts[id]; } };
+        var uniq = function (base) { var n = base, k = 2, has = function (x) { return lib.list.some(function (p) { return p.name === x; }); }; while (has(n)) n = base + " " + k++; return n; };
+        return {
+            load: load, item: item, styleOf: styleOf,
+            dirty: function (id) { return !!load().drafts[id]; },
+            anyDirty: function () { return Object.keys(load().drafts).length > 0; },
+            edit: function (id, key, v) { var p = item(id); if (!p) return; if (!lib.drafts[id]) lib.drafts[id] = A.style(p.s); lib.drafts[id][key] = v; persist(); },
+            dup: function (id) { var p = item(id), c = { id: "my" + Date.now().toString(36), name: uniq(p.name + " copy"), s: styleOf(p) }; lib.list.splice(lib.list.indexOf(p) + 1, 0, c); persist(); return c; },
+            save1: function (id) { commit(id); persist(); },
+            saveAll: function () { var n = Object.keys(load().drafts).length; Object.keys(lib.drafts).forEach(commit); persist(); return n; },
+            rename: function (id, name) { var p = item(id); if (p && name) { p.name = name; persist(); } },
+            del: function (id) { var p = item(id); if (!p) return; lib.list.splice(lib.list.indexOf(p), 1); delete lib.drafts[id]; if (!lib.list.length) lib.list = seed(); persist(); }
+        };
+    })();
+    /* Captions' tiles: its caption styles, every SaaS Text animation ("ta_" + its id: a text can be linked to any of the
+       plugin's text animations, they stay in SaaS Text as well) and the Auto Caption styles ("ac_" + their id) */
+    var CAP_BASE = UK_CAP.LOOKS.map(function (l) { return { id: l.id, name: l.name }; }).concat(C.textSaas.map(function (p) { return { id: UK_CAP.TA + p.id, name: p.name, saas: p }; }));
+    var CAPS = [];
+    function capsRefresh() {                       // (the Auto Caption tiles follow their list: duplicate / rename / delete)
+        CAPS.length = 0;
+        CAP_BASE.forEach(function (p) { CAPS.push(p); });
+        ACLIB.load().list.forEach(function (p) { CAPS.push({ id: "ac_" + p.id, name: "Auto Caption · " + p.name, ac: p.id }); });
+        return CAPS;
+    }
+    capsRefresh();
+    /* a click anywhere closes a tile's "..." menu */
+    document.addEventListener("click", function () { Array.prototype.forEach.call(document.querySelectorAll(".lib .acmenu"), function (m) { m.remove(); }); });
     /* Graphics (shared/graphics.js + gfx_t*.js: promo / SaaS graphics laid out for any comp, jsx/graphics.jsx builds them) */
     var GFXS = UK_GFX.T.map(function (t) { return { id: t.id, name: t.name }; });
     /* Glass looks (jsx/glass.jsx: gl01 build, gl02 buildBox) */
@@ -525,7 +595,6 @@
     var CATS = [
         { id: "saasText", name: "SaaS Text", icon: "sparkT", list: C.textSaas, page: pageText },
         { id: "captions", name: "Captions", icon: "caption", list: CAPS, page: pageCaptions },
-        { id: "autocap", name: "Auto Captions", icon: "autocap", page: pageAutoCap },
         { id: "graphics", name: "Graphics", icon: "graphics", list: GFXS, page: pageGraphics },
         { id: "hover", name: "Hover & Cursor", icon: "cursor", page: pageHover },
         { id: "bounce", name: "Bounce", icon: "bounce", page: pageBounce },
@@ -1916,77 +1985,123 @@
     }
 
     /* ---------------------------------------------------------- captions */
-    /* caption / title styles on the selected text layers (none selected: a new text layer with the sample text).
-       A style = the look (font, colours, gradient, glow, accent word) + the entrance it comes in with and its exit; both
-       can be swapped for any other, the colours, glow and Effects (off = plain white text) changed here - and after Apply
-       on the layer itself ("Cap ..." effects, "Cap Accent" / "UK In" / "UK Out" text animators with ordinary keyframes).
-       Texts: the voice is transcribed (the same Voice as Auto Captions); Text 1, 2 ... hold sentences (a full stop ends
-       one); the link button joins a text, or the words selected in it, to the style picked next in Styles. Apply then
-       places every sentence where it is said (js/captext.js): text layers whose words arrive when they are said. */
+    /* Captions (Auto Captions merged in, 2026-12-08: checkpoint git tag checkpoint-before-caption-merge). One page:
+       - Voice: the transcription (ElevenLabs; the same key / settings / words as before), Text 1, 2 ... (sentences to
+         place where they are said: a full stop ends one; the link button joins a text, or the words selected in it, to
+         the style picked next in Styles), Transcribe, Reset
+       - Styles: caption styles (a look + its entrance / exit), every SaaS Text animation ("ta_": a Look can lay a caption
+         style's effects over one, Effects switches them), the Auto Caption styles ("ac_": the karaoke caption rig, with
+         their "..." menu Duplicate / Save / Rename / Delete and drafts)
+       - the selected tile's settings only: a caption style's, a text animation's, or an Auto Caption style's (tabs:
+         Text / Caption / Spoken word / Box)
+       - Apply: Texts written -> those sentences, placed (capTexts); no text but a transcript -> the WHOLE transcript in
+         the selected style (an Auto Caption style: its rig; any other: one placed caption per group of words); nothing
+         transcribed -> the selected style on the selected text layers.
+       A text never comes in more than 1 frame before its first word, and is gone before the next one comes in.     */
     function pageCaptions(cat) {
-        var st = state(cat.id, { sel: cat.list[0].id, mode: "in", inDur: 0.8, outDur: 0.6, hold: 2, anim: "", what: "both", font: true, glow: 100, text: "", ov: {}, fields: null, place: null });
+        capsRefresh();
+        var st = state(cat.id, { sel: cat.list[0].id, mode: "in", inDur: 0.8, outDur: 0.6, hold: 2, anim: "", what: "both", font: true, glow: 100, text: "", ov: {}, fields: null, place: null, group: "all", acTab: "text", lastStyle: "cp39" });
         if (!st.ov) st.ov = {};
         if (!isMine(st.sel) && !C.find(cat.list, st.sel)) st.sel = cat.list[0].id;
         var ov = function (id) { return st.ov[id] || (st.ov[id] = {}); };
-        /* (the entrance used to be one choice for the whole page; now each style keeps its own) */
         if (st.anim) { if (UK_CAP.find(UK_CAP.ANIMS, st.anim) && !isMine(st.sel)) ov(st.sel).anim = st.anim; st.anim = ""; }
         var newField = function () { return { id: "t" + Date.now().toString(36) + Math.floor(Math.random() * 1000), text: "", look: "", links: [] }; };
         if (!st.fields || !st.fields.length) st.fields = [newField()];
         if (!st.place) st.place = { size: 7, posY: 0, just: "auto", hold: 1, speed: 1 };
-        var place = st.place;
-        var cur = function () { return UK_CAP.look(isMine(st.sel) ? cat.list[0].id : st.sel); };
-        /* the selected tile: a caption style, or one of the SaaS Text animations ("ta_" + its id) */
+        var place = st.place, A = UKAutoCap;
+        /* the selected tile: a caption style, a SaaS Text animation ("ta_") or an Auto Caption style ("ac_") */
         var selId = function () { return isMine(st.sel) ? cat.list[0].id : st.sel; };
         var isTA = function (id) { return UK_CAP.isSaas(id); };
+        var isAC = function (id) { return String(id || "").indexOf("ac_") === 0; };
+        var cur = function () { return UK_CAP.look(selId()); };
+        /* the style of what is not linked to a style by hand: the selected one (an Auto Caption style can't be: then the
+           last other style picked) */
+        var baseLook = function () { var s = selId(); return isAC(s) ? (C.find(cat.list, st.lastStyle) && !isAC(st.lastStyle) ? st.lastStyle : "cp39") : s; };
         var taSpec = function (id) { return C.find(C.textSaas, UK_CAP.saasId(id)) || C.textSaas[0]; };
+        var acItem = function (id) { return ACLIB.item(String(id).substr(3)) || ACLIB.load().list[0]; };
+        var acStyle = function (id) { return ACLIB.styleOf(acItem(id)); };
         var accOf = function (id) { return (st.ov[id] && st.ov[id].acc) || UK_CAT.saasPal[0][0]; };
-        var nameOf = function (id) { return isTA(id) ? taSpec(id).name : UK_CAP.look(id).name; };
+        var taLook = function (id) { var l = st.ov[id] && st.ov[id].look; return l && UK_CAP.find(UK_CAP.LOOKS, l) ? l : ""; };
+        var nameOf = function (id) { return isTA(id) ? taSpec(id).name : (isAC(id) ? "Auto Caption · " + acItem(id).name : UK_CAP.look(id).name); };
         var animOf = function (id) { var o2 = st.ov[id] || {}; return o2.anim && UK_CAP.find(UK_CAP.ANIMS, o2.anim) ? o2.anim : ""; };
         var exitOf = function (id) { var o2 = st.ov[id] || {}; return o2.exit && UK_CAP.find(UK_CAP.EXITS, o2.exit) ? o2.exit : ""; };
         var fxOf = function (id) { return !(st.ov[id] && st.ov[id].fx === false); };
+        /* what the preview draws for a tile on its own (its sample text, or "New text") */
         var optsFor = function (id, big) {
-            if (isTA(id)) return { titles: null, saas: taSpec(id), mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: 1.2, accent: fxOf(id) ? accOf(id) : "#FFFFFF", text: big ? st.text : "", maxW: 640 };
-            var K = UK_CAP.look(id), A = UK_CAP.anim(animOf(id) || K.a);
-            return { titles: null, saas: null, look: K, anim: A, exit: UK_CAP.exitOf(A, exitOf(id) || K.x || ""), colors: UK_CAP.colors(K, st.ov[id]), glow: st.glow, fx: fxOf(id),
+            if (isTA(id)) {
+                var lk = taLook(id), K0 = lk ? UK_CAP.look(lk) : null;
+                return { titles: null, ac: null, saas: taSpec(id), look: K0, colors: K0 ? UK_CAP.colors(K0, st.ov[lk]) : null, fx: fxOf(id), glow: st.glow,
+                    mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: 1.2, accent: accOf(id), text: big ? st.text : "", maxW: 640 };
+            }
+            var K = UK_CAP.look(id), An = UK_CAP.anim(animOf(id) || K.a);
+            return { titles: null, ac: null, saas: null, look: K, anim: An, exit: UK_CAP.exitOf(An, exitOf(id) || K.x || ""), colors: UK_CAP.colors(K, st.ov[id]), glow: st.glow, fx: fxOf(id),
                 mode: st.mode, dIn: st.inDur, dOut: st.outDur, font: st.font, text: big ? st.text : "" };
         };
         /* what a style is in the placed texts (After Effects and the preview) */
-        var lookSpec = function (id) { if (isTA(id)) return { acc: accOf(id), fx: fxOf(id) }; var K = UK_CAP.look(id); return { colors: UK_CAP.colors(K, st.ov[id]), fx: fxOf(id), anim: animOf(id) || K.a, exit: exitOf(id) || K.x || "", glow: st.glow }; };
-        var lookColor = function (id) { if (isTA(id)) return accOf(id); var K = UK_CAP.look(id), c = UK_CAP.colors(K, st.ov[id]); return K.acc ? c.acc : ((K.g || 0) >= 100 ? c.c2 : c.fill); };
+        var lookSpec = function (id) {
+            if (isTA(id)) { var lk = taLook(id); return { acc: accOf(id), fx: fxOf(id), look: lk, lookColors: lk ? UK_CAP.colors(UK_CAP.look(lk), st.ov[lk]) : null, glow: st.glow }; }
+            var K = UK_CAP.look(id);
+            return { colors: UK_CAP.colors(K, st.ov[id]), fx: fxOf(id), anim: animOf(id) || K.a, exit: exitOf(id) || K.x || "", glow: st.glow };
+        };
+        var lookColor = function (id) {
+            if (isTA(id)) { var lk = taLook(id); return lk ? lookColor(lk) : accOf(id); }
+            var K = UK_CAP.look(id), c = UK_CAP.colors(K, st.ov[id]); return K.acc ? c.acc : ((K.g || 0) >= 100 ? c.c2 : c.fill);
+        };
 
         var cv = h("canvas", { class: "preview cine" }), player = new UKCapPrev.Player(cv);
         preview = player;
         view.appendChild(cv);
-        var compAct = null, bg = null, bgGain = 1, titlesOn = false, lib = null;
+        var compAct = null, bg = null, bgGain = 1, compShape = false, lib = null;
         var V = voiceKit({ onWords: function () { textsChanged(true); }, onSource: function () { shape(); }, onDone: function () { grab(); } });
         var vs = V.st;
+        var hasWords = function () { return !!(vs.words && vs.words.length); };
         var compSize = function () { return compAct || vs.comp || { w: 1920, h: 1080 }; };
         var shape = function () {
-            if (!titlesOn) { cv.style.aspectRatio = ""; cv.style.height = ""; return; }
+            if (!compShape) { cv.style.aspectRatio = ""; cv.style.height = ""; return; }
             var c = compSize(), vert = c.h > c.w * 1.05;
             cv.style.aspectRatio = c.w + " / " + c.h; cv.style.height = vert ? "min(40vh, 280px)" : "";
         };
-        var grab = function () { compFrame(function (img, gain, c) { bg = img; bgGain = gain; if (c && c.w) compAct = c; shape(); if (titlesOn) player.set({ bg: bg, bgGain: bgGain, comp: compSize() }); }); };
-        /* ---- the preview: a style on its sample, or the texts at the times they are said */
+        var grab = function () { compFrame(function (img, gain, c) { bg = img; bgGain = gain; if (c && c.w) compAct = c; shape(); restore(); }); };
+        /* ---- the preview: a tile on its own, the Text fields' sentences, or the whole transcript in the selected style */
         var focusField = -1, hoverLook = null;
-        var showLook = function (id) { titlesOn = false; shape(); player.set(optsFor(id, true)); };
-        var titlesFor = function (words) {
-            var c = compSize(), vert = c.h > c.w * 1.05, fsc = Math.min(c.w, c.h) * (place.size || 7) / 100;
-            return UKCapText.build(st.fields, words, { defLook: selId(), maxW: c.w * (vert ? 0.84 : 0.7), hold: place.hold, lead: 0.03,
-                measure: function (text, look, acc) { return UKCapPrev.measure(text, look, acc, fsc); } });
+        var acOpts = function (id) { var o = acStyle(id); o.words = vs.words; o.comp = compSize(); o.bg = bg; o.bgGain = bgGain; return o; };
+        var showAC = function (id) { compShape = true; shape(); player.set({ titles: null, saas: null, ac: acOpts(id) }); };
+        var showLook = function (id) { if (isAC(id)) { showAC(id); return; } compShape = false; shape(); player.set(optsFor(id, true)); };
+        var measureFor = function () { var c = compSize(), fsc = Math.min(c.w, c.h) * (place.size || 7) / 100; return function (text, look, acc) { return UKCapPrev.measure(text, look, acc, fsc); }; };
+        var maxW = function () { var c = compSize(); return c.w * (c.h > c.w * 1.05 ? 0.84 : 0.7); };
+        var titlesFor = function (words) { return UKCapText.build(st.fields, words, { defLook: baseLook(), maxW: maxW(), hold: place.hold, lead: 0.03, measure: measureFor() }); };
+        /* the whole transcript, one caption per group of words (the way Auto Captions groups them), in one style */
+        var titlesAll = function (look) {
+            var G = A.group(vs.words, { size: place.size || 7 }, compSize());
+            return UKCapText.fromWords(vs.words, G, { defLook: look, maxW: maxW(), hold: place.hold, lead: 0.03, measure: measureFor() });
         };
-        var showTitles = function (fi, key) {
-            var words = vs.words && vs.words.length ? vs.words : UKCapText.fakeWords(st.fields, selId());
-            var R = titlesFor(words), list = R.titles.filter(function (T) { var f = Number(T.key.split(".")[0]); return (fi < 0 || f === fi) && (!key || T.key === key); });
-            if (!list.length) { showLook(hoverLook || selId()); return; }
+        var playTitles = function (list, span) {
+            if (!list.length) return false;
             var looks = {}, a = 1e9, b = -1e9;
             UKCapText.looksOf(list).forEach(function (id) { looks[id] = lookSpec(id); });
             list.forEach(function (T) { a = Math.min(a, T.t0); b = Math.max(b, T.tOut); });
-            titlesOn = true; shape();
-            player.set({ titles: list, saas: null, looks: looks, comp: compSize(), size: place.size, posY: place.posY, just: place.just, mul: 1 / (place.speed || 1), lead: 0.03, bg: bg, bgGain: bgGain, t0: a - 0.35, t1: b + 0.45 });
+            compShape = true; shape();
+            player.set({ titles: list, saas: null, ac: null, looks: looks, comp: compSize(), size: place.size, posY: place.posY, just: place.just, mul: 1 / (place.speed || 1), lead: 0.03, bg: bg, bgGain: bgGain,
+                t0: a - 0.35, t1: Math.min(b + 0.45, a - 0.35 + (span || 1e9)) });
             player.t = 0;
+            return true;
         };
-        var restore = function () { if (hoverLook) showLook(hoverLook); else if (focusField >= 0) showTitles(focusField); else showLook(selId()); };
+        var showTitles = function (fi, key) {
+            var words = hasWords() ? vs.words : UKCapText.fakeWords(st.fields, baseLook());
+            var R = titlesFor(words), list = R.titles.filter(function (T) { var f = Number(T.key.split(".")[0]); return (fi < 0 || f === fi) && (!key || T.key === key); });
+            if (!playTitles(list)) showLook(hoverLook || selId());
+        };
+        var showAll = function () {                    /* (what Apply does when no text is written) */
+            var s = selId();
+            if (isAC(s)) { showAC(s); return; }
+            if (!playTitles(titlesAll(s).titles, 16)) showLook(s);
+        };
+        var restore = function () {
+            if (hoverLook) showLook(hoverLook);
+            else if (focusField >= 0) showTitles(focusField);
+            else if (hasWords() && !hasTexts()) showAll();
+            else showLook(selId());
+        };
 
         /* ---- Text 1, 2 ...: sentences, the link to a style (the whole text, or the selected words), where each was found */
         var fieldsBox = h("div", { class: "ctfields" }), linking = null, stylesSec = null, rebuildT = 0, report = null;
@@ -2034,7 +2149,7 @@
             while (e > s && /\s/.test(t.charAt(e - 1))) e--;
             if (e > s) { while (s > 0 && !/\s/.test(t.charAt(s - 1))) s--; while (e < t.length && !/\s/.test(t.charAt(e))) e++; }
             var whole = e <= s || (!t.substring(0, s).trim() && !t.substring(e).trim());
-            linking = { f: f, s: whole ? -1 : s, e: whole ? -1 : e, btn: btn, area: area, base: selId() };
+            linking = { f: f, s: whole ? -1 : s, e: whole ? -1 : e, btn: btn, area: area, base: baseLook() };
             btn.classList.add("on");
             stylesSec.classList.add("linking");
             scrollUnder(stylesSec);
@@ -2119,14 +2234,14 @@
         var textsChanged = function (now) {
             clearTimeout(rebuildT);
             var go = function () {
-                report = vs.words && vs.words.length ? titlesFor(vs.words).report : null;
+                report = hasWords() ? titlesFor(vs.words).report : null;
                 st.fields.forEach(function (f) {
                     var box = fieldsBox.querySelector('[data-f="' + f.id + '"]');
                     if (!box) return;
                     if (f.look) box.style.setProperty("--ct", lookColor(f.look)); else box.style.removeProperty("--ct");
                     paintField(f, box.querySelector(".ctback"), box.querySelector(".ctchips"));
                 });
-                if (focusField >= 0 && !hoverLook) showTitles(focusField);
+                if (!hoverLook) restore();
             };
             if (now) go(); else rebuildT = setTimeout(go, 250);
         };
@@ -2135,117 +2250,299 @@
         view.appendChild(section("Voice", h("div", { class: "card" }, V.rows, fieldsBox, V.buttons)));
         view.appendChild(V.words);
         var sv = function (k) { return function (v) { place[k] = v; save(); textsChanged(true); }; };
-        view.appendChild(section("Placement", h("div", { class: "card" },
+        var placeSec = section("Placement", h("div", { class: "card" },
             row("Size", slider(3, 16, 0.5, place.size, "%", sv("size"))),
             row("Height", slider(0, 95, 1, place.posY, "%", sv("posY"), "Auto")),
             row("Align", seg([["auto", "Auto"], ["left", "Left"], ["center", "Centre"], ["right", "Right"]], place.just, sv("just"))),
             row("Hold", slider(0, 4, 0.1, place.hold, "s", sv("hold"))),
-            row("Speed", slider(0.5, 2, 0.05, place.speed, "x", sv("speed"))))));
+            row("Speed", slider(0.5, 2, 0.05, place.speed, "x", sv("speed")))));
+        view.appendChild(placeSec);
 
-        /* ---- the selected style's settings (they are also what the placed texts in that style get) */
-        var upd = function () { save(); if (titlesOn && focusField >= 0) showTitles(focusField); else if (!titlesOn) player.set(optsFor(hoverLook || selId(), true)); };
-        var colRow = h("div", { class: "row grow", style: "gap:5px;min-height:0" }), glowRow, outRow, animRow, exitRow, fxRow, fontRow, whatRow, colorsRow;
-        var animSel = h("select", {}), exitSel = h("select", {});
+        /* ---- the settings of a caption style / a text animation (one card, what does not belong to the tile hidden) */
+        var upd = function () { save(); if (hoverLook) showLook(hoverLook); else restore(); };
+        var colRow = h("div", { class: "row grow", style: "gap:5px;min-height:0" }), glowRow, outRow, animRow, exitRow, fxRow, fontRow, whatRow, colorsRow, lookRow, playRow, inRow, newRow;
+        var animSel = h("select", {}), exitSel = h("select", {}), lookSel = h("select", {});
         animSel.appendChild(h("option", { value: "", text: "Auto" }));
-        UK_CAP.ANIMS.forEach(function (A) { animSel.appendChild(h("option", { value: A.id, text: A.name })); });
+        UK_CAP.ANIMS.forEach(function (An) { animSel.appendChild(h("option", { value: An.id, text: An.name })); });
         animSel.addEventListener("change", function () { ov(selId()).anim = animSel.value; upd(); player.t = 0; textsChanged(true); });
         exitSel.appendChild(h("option", { value: "", text: "Auto" }));
         UK_CAP.EXITS.forEach(function (E) { exitSel.appendChild(h("option", { value: E.id, text: E.name })); });
         exitSel.addEventListener("change", function () { ov(selId()).exit = exitSel.value; upd(); player.t = 0; textsChanged(true); });
-        var fxTog = toggle(true, function (v) { ov(selId()).fx = v; upd(); textsChanged(true); if (lib) lib.rebuild(); });
-        var buildLook = function () {
-            var sid = selId(), ta = isTA(sid);
-            [animRow, exitRow, glowRow, fontRow, whatRow].forEach(function (r) { r.style.display = ta ? "none" : ""; });
-            fxTog.classList.toggle("on", fxOf(sid));
-            if (ta) {                                       /* a SaaS Text animation: its accent colour (when it has one) */
-                var sp = taSpec(sid);
-                colRow.innerHTML = "";
-                colorsRow.style.display = fxRow.style.display = sp.accent ? "" : "none";
-                if (sp.accent) colRow.appendChild(swatch(accOf(sid), function (v) { ov(sid).acc = v; upd(); textsChanged(true); if (lib) lib.rebuild(); }, "Accent colour"));
-                return;
-            }
-            colorsRow.style.display = fxRow.style.display = "";
-            var K = cur(), u = UK_CAP.uses(K), cl = UK_CAP.colors(K, st.ov[K.id]);
-            var add = function (key, title) { colRow.appendChild(swatch(cl[key], function (v) { ov(K.id)[key] = v; upd(); textsChanged(true); }, title)); };
-            colRow.innerHTML = "";
-            if (u.indexOf("G") >= 0) { add("c1", "Gradient: first colour"); add("c2", "Gradient: second colour"); } else add("fill", "Text colour");
-            if (u.indexOf("A") >= 0) add("acc", "Accent colour");
-            if (u.indexOf("H") >= 0) add("glow", "Glow colour");
-            glowRow.style.display = K.glow ? "" : "none";
-            var A = UK_CAP.anim(K.a), E0 = UK_CAP.exitOf(A, K.x || "");
-            animSel.options[0].textContent = "Auto: " + A.name;
-            animSel.value = animOf(K.id);
-            exitSel.options[0].textContent = "Auto: " + (E0.own ? "Reverse" : E0.name);
-            exitSel.value = exitOf(K.id);
-            fxTog.classList.toggle("on", fxOf(K.id));
-        };
+        lookSel.appendChild(h("option", { value: "", text: "None" }));
+        UK_CAP.LOOKS.forEach(function (K) { lookSel.appendChild(h("option", { value: K.id, text: K.name })); });
+        lookSel.addEventListener("change", function () { ov(selId()).look = lookSel.value; buildSettings(); upd(); textsChanged(true); redrawTile(selId()); });
+        var fxTog = toggle(true, function (v) { ov(selId()).fx = v; upd(); textsChanged(true); redrawTile(selId()); });
         var txt = h("textarea", { rows: 2, placeholder: "used only for a new layer" });
         txt.value = st.text || "";
         txt.addEventListener("input", function () { st.text = txt.value; upd(); });
-        view.appendChild(section("Caption", h("div", { class: "card" },
-            row("Play", seg([["in", "In"], ["out", "Out"], ["both", "In + Out"]], st.mode, function (v) { st.mode = v; outRow.style.display = v === "in" ? "none" : ""; upd(); player.t = 0; })),
-            row("In time", slider(0.2, 3, 0.05, st.inDur, "s", function (v) { st.inDur = v; upd(); })),
+        var capSec = section("Caption", h("div", { class: "card" },
+            (playRow = row("Play", seg([["in", "In"], ["out", "Out"], ["both", "In + Out"]], st.mode, function (v) { st.mode = v; outRow.style.display = v === "in" ? "none" : ""; upd(); player.t = 0; }))),
+            (inRow = row("In time", slider(0.2, 3, 0.05, st.inDur, "s", function (v) { st.inDur = v; upd(); }))),
             (outRow = row("Out time", slider(0.2, 3, 0.05, st.outDur, "s", function (v) { st.outDur = v; upd(); }))),
             (animRow = row("Animation", animSel)),
             (exitRow = row("Exit", exitSel)),
+            (lookRow = row("Look", lookSel)),
             (colorsRow = row("Colors", colRow)),
             (fxRow = row("Effects", fxTog)),
             (glowRow = row("Glow", slider(0, 200, 5, st.glow, "%", function (v) { st.glow = v; upd(); textsChanged(true); }))),
             (fontRow = row("Font", seg([["style", "Style font"], ["keep", "Keep mine"]], st.font ? "style" : "keep", function (v) { st.font = v === "style"; upd(); if (lib) lib.rebuild(); }))),
             (whatRow = row("Apply", seg([["both", "Style + Motion"], ["style", "Style"], ["anim", "Motion"]], st.what, function (v) { st.what = v; save(); }))),
-            row("New text", txt))));
-        if (st.mode === "in") outRow.style.display = "none";
-        buildLook();
+            (newRow = row("New text", txt))));
+        view.appendChild(capSec);
+        var capLabel = capSec.querySelector(".label");
+
+        /* ---- an Auto Caption style's settings: one card, tabs (Text = After Effects' Character panel, Caption, Spoken
+           word, Box); a change makes the style a draft (a dot on its tile) until it is saved (its "..." menu, Save all) */
+        var acBody = h("div", {}), saveAllBtn = h("button", { class: "btn small", text: "Save all" });
+        var acTabs = seg([["text", "Text"], ["cap", "Caption"], ["word", "Spoken word"], ["box", "Box"]], st.acTab, function (v) { st.acTab = v; save(); buildAC(); });
+        var acSec = section("Auto Caption", h("div", { class: "card" }, row(null, acTabs), acBody));
+        var acLabel = acSec.querySelector(".label");
+        acLabel.appendChild(saveAllBtn); acLabel.classList.add("aclabel");
+        saveAllBtn.addEventListener("click", function () { var n = ACLIB.saveAll(); capsRefresh(); lib.rebuild(); buildSettings(); status(n ? "Saved " + n + (n === 1 ? " style" : " styles") : "Everything is saved", "ok"); });
+        view.appendChild(acSec);
+        var acEdit = function (key, v) {
+            var id = selId();
+            ACLIB.edit(String(id).substr(3), key, v);
+            saveAllBtn.disabled = !ACLIB.anyDirty();
+            redrawTile(id); restore();
+        };
+        var fonts = null;
+        var loadFonts = function () {
+            if (fonts) return Promise.resolve(fonts);
+            if (!CEP) { fonts = [{ f: "Arial", s: [["Regular", "ArialMT"], ["Bold", "Arial-BoldMT"]] }, { f: "Montserrat", s: [["SemiBold", "Montserrat-SemiBold"], ["ExtraBold", "Montserrat-ExtraBold"]] }, { f: "Segoe UI", s: [["Regular", "SegoeUI"], ["Bold", "SegoeUI-Bold"]] }]; return Promise.resolve(fonts); }
+            return call("acFonts", {}).then(function (r) { fonts = (r.ok && r.data && r.data.fonts) || []; return fonts; });
+        };
+        var famOf = function (ps) { for (var i = 0; fonts && i < fonts.length; i++) for (var k = 0; k < fonts[i].s.length; k++) if (fonts[i].s[k][1] === ps) return [fonts[i], fonts[i].s[k][0]]; return null; };
+        var num = function (v, step, w, onCh) { var i = h("input", { type: "number", value: v, step: step || 1, style: "max-width:" + (w || 70) + "px" }); i.addEventListener("change", function () { onCh(Number(i.value) || 0); }); return i; };
+        var pair = function (a, b) { return h("div", { class: "row grow", style: "gap:10px;min-height:0" }, a, b); };
+        var cell = function (label, el) { return h("label", { class: "accell" }, h("span", { text: label }), el); };
+        var acText = function (s) {                     /* like After Effects' Character panel */
+            var shortSide = function () { var c = compSize(); return Math.min(c.w, c.h); };
+            var fam = h("select", {}), sty = h("select", {});
+            var fillSty = function (f, styleName) {
+                sty.innerHTML = "";
+                if (!f) { sty.appendChild(h("option", { value: "", text: "-" })); sty.disabled = true; return; }
+                sty.disabled = false;
+                f.s.forEach(function (x) { sty.appendChild(h("option", { value: x[1], text: x[0] })); });
+                var pick = f.s.filter(function (x) { return x[0] === styleName; })[0] || f.s.filter(function (x) { return /^(Regular|Bold)$/i.test(x[0]); })[0] || f.s[0];
+                sty.value = pick[1];
+            };
+            var fillFam = function () {
+                fam.innerHTML = ""; fam.appendChild(h("option", { value: "", text: "Auto (fits the language)" }));
+                (fonts || []).forEach(function (f) { fam.appendChild(h("option", { value: f.f, text: f.f })); });
+                var cf = s.font ? famOf(s.font) : null;
+                fam.value = cf ? cf[0].f : "";
+                fillSty(cf ? cf[0] : null, cf ? cf[1] : "");
+            };
+            var setFont = function () {
+                var f = (fonts || []).filter(function (x) { return x.f === fam.value; })[0];
+                if (!f) { acEdit("font", ""); acEdit("fontFam", ""); acEdit("fontStyle", ""); return; }
+                var x = f.s.filter(function (y) { return y[1] === sty.value; })[0] || f.s[0];
+                acEdit("font", x[1]); acEdit("fontFam", f.f); acEdit("fontStyle", x[0]);
+            };
+            fam.addEventListener("change", function () { var f = (fonts || []).filter(function (x) { return x.f === fam.value; })[0]; fillSty(f, ""); setFont(); });
+            sty.addEventListener("change", setFont);
+            loadFonts().then(fillFam);
+            var px = num(Math.round(shortSide() * s.size / 100), 1, 70, function (v) { acEdit("size", Math.max(1, v) / shortSide() * 100); });
+            var lead = num(s.leading || 0, 1, 70, function (v) { acEdit("leading", Math.max(0, v)); }); lead.title = "Leading (0 = Auto)";
+            var kern = h("select", { style: "max-width:110px" });
+            [["metrics", "Metrics"], ["optical", "Optical"], ["none", "0"]].forEach(function (o2) { kern.appendChild(h("option", { value: o2[0], text: o2[1] })); });
+            kern.value = s.kern; kern.addEventListener("change", function () { acEdit("kern", kern.value); });
+            var trk = num(s.tracking, 10, 70, function (v) { acEdit("tracking", v); });
+            var sw = num(s.strokeW, 0.5, 60, function (v) { acEdit("strokeW", Math.max(0, v)); acEdit("stroke", v > 0); });
+            var ord = h("select", { style: "max-width:130px" });
+            [["0", "Fill over stroke"], ["1", "Stroke over fill"]].forEach(function (o2) { ord.appendChild(h("option", { value: o2[0], text: o2[1] })); });
+            ord.value = s.strokeOver ? "1" : "0"; ord.addEventListener("change", function () { acEdit("strokeOver", ord.value === "1"); });
+            var flag = function (key, text, title, val) {
+                var b = h("button", { class: "acflag" + ((val === undefined ? s[key] : s[key] === val) ? " on" : ""), text: text, title: title });
+                b.addEventListener("click", function () {
+                    var now0 = acStyle(selId());
+                    if (val === undefined) { acEdit(key, !now0[key]); b.classList.toggle("on"); return; }
+                    var now = now0[key] === val ? "none" : val; acEdit(key, now);
+                    Array.prototype.forEach.call(b.parentNode.querySelectorAll('[data-k="' + key + '"]'), function (x) { x.classList.toggle("on", now === x.dataset.v); });
+                });
+                if (val !== undefined) { b.dataset.k = key; b.dataset.v = val; }
+                return b;
+            };
+            var flags = h("div", { class: "acflags" }, flag("fauxBold", "T", "Faux Bold"), flag("fauxItalic", "T", "Faux Italic"), flag("caps", "TT", "All Caps", "all"), flag("caps", "Tt", "Small Caps", "small"),
+                flag("script", "T¹", "Superscript", "super"), flag("script", "T₁", "Subscript", "sub"));
+            flags.children[0].style.fontWeight = "800"; flags.children[1].style.fontStyle = "italic";
+            return [row("Font", fam), row("Style", sty),
+                row("Size", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, cell("px", px), cell("Leading", lead))),
+                row("Kerning", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, kern, cell("Tracking", trk))),
+                row("Fill", swatch(s.color, function (v) { acEdit("color", v); }, "Fill colour")),
+                row("Stroke", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, swatch(s.strokeColor, function (v) { acEdit("strokeColor", v); }, "Stroke colour"), cell("px", sw), ord)),
+                row("Scale", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, cell("V %", num(s.vScale, 1, 60, function (v) { acEdit("vScale", v || 100); })), cell("H %", num(s.hScale, 1, 60, function (v) { acEdit("hScale", v || 100); })))),
+                row("Shift", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, cell("Baseline", num(s.baseline, 1, 60, function (v) { acEdit("baseline", v); })), cell("Tsume %", num(s.tsume, 5, 60, function (v) { acEdit("tsume", Math.max(0, Math.min(100, v))); })))),
+                row(null, flags),
+                row("Align", seg([["left", "Left"], ["center", "Centre"], ["right", "Right"]], s.just, function (v) { acEdit("just", v); }))];
+        };
+        var buildAC = function () {
+            var id = selId();
+            if (!isAC(id)) return;
+            var s = acStyle(id), sl = function (key, min, max, step, unit, zero) { return slider(min, max, step, s[key], unit, function (v) { acEdit(key, v); }, zero); };
+            var tg = function (key) { return toggle(s[key], function (v) { acEdit(key, v); }); };
+            var sw = function (key, title) { return swatch(s[key], function (v) { acEdit(key, v); }, title); };
+            acLabel.firstChild.textContent = nameOf(id);
+            saveAllBtn.disabled = !ACLIB.anyDirty();
+            acBody.innerHTML = "";
+            var rows = [];
+            if (st.acTab === "cap") {
+                var ent = h("select", {});
+                [["none", "No entrance"], ["fade", "Fade"], ["rise", "Rise"], ["pop", "Pop"], ["slide", "Slide"]].forEach(function (o2) { ent.appendChild(h("option", { value: o2[0], text: o2[1] })); });
+                ent.value = s.entrance; ent.addEventListener("change", function () { acEdit("entrance", ent.value); });
+                rows = [row("Words", sl("maxWords", 0, 10, 1, "", "Auto")), row("Line length", sl("maxChars", 0, 60, 1, "", "Auto")), row("Punctuation", tg("punct")),
+                    row("Height", sl("posY", 0, 95, 1, "%", "Auto")), row("Across", sl("posX", 0, 95, 1, "%", "Centre")), row("Entrance", ent), row("Shadow", tg("shadow"))];
+            } else if (st.acTab === "word") {
+                rows = [row("Highlight", pair(sw("hlColor", "Colour of the spoken word"), tg("hl"))), row("Scale", sl("scale", 100, 140, 1, "%")), row("Not said yet", sl("upcoming", 0, 100, 5, "%")),
+                    row("Word box", pair(sw("wboxColor", "Colour of the box behind the spoken word"), tg("wbox"))), row("Box opacity", sl("wboxOp", 0, 100, 5, "%")), row("Box corners", sl("wboxRound", 0, 100, 5, "%"))];
+            } else if (st.acTab === "box") {
+                rows = [row("Box", pair(sw("boxColor", "Colour of the box behind the whole caption"), tg("box"))), row("Opacity", sl("boxOp", 0, 100, 5, "%")), row("Corners", sl("boxRound", 0, 100, 5, "%"))];
+            } else rows = acText(s);
+            rows.forEach(function (r) { acBody.appendChild(r); });
+        };
+        /* only the settings of the selected kind of tile */
+        var buildSettings = function () {
+            var sid = selId(), ta = isTA(sid), ac = isAC(sid);
+            capSec.style.display = ac ? "none" : "";
+            acSec.style.display = ac ? "" : "none";
+            placeSec.style.display = ac ? "none" : "";
+            if (ac) { buildAC(); return; }
+            capLabel.textContent = ta ? "Text animation" : "Caption";
+            [animRow, exitRow, glowRow, fontRow, whatRow].forEach(function (r) { r.style.display = ta ? "none" : ""; });
+            lookRow.style.display = ta ? "" : "none";
+            outRow.style.display = st.mode === "in" ? "none" : "";
+            fxTog.classList.toggle("on", fxOf(sid));
+            colRow.innerHTML = "";
+            if (ta) {                                      /* a SaaS Text animation: a Look over it (a caption style's effects) or its accent */
+                var sp = taSpec(sid), lk = taLook(sid);
+                lookSel.value = lk;
+                if (lk) { colorsRow.style.display = "none"; fxRow.style.display = ""; glowRow.style.display = UK_CAP.look(lk).glow ? "" : "none"; return; }
+                colorsRow.style.display = fxRow.style.display = sp.accent ? "" : "none";
+                if (sp.accent) colRow.appendChild(swatch(accOf(sid), function (v) { ov(sid).acc = v; upd(); textsChanged(true); redrawTile(sid); }, "Accent colour"));
+                return;
+            }
+            colorsRow.style.display = fxRow.style.display = "";
+            var K = cur(), u = UK_CAP.uses(K), cl = UK_CAP.colors(K, st.ov[K.id]);
+            var add = function (key, title) { colRow.appendChild(swatch(cl[key], function (v) { ov(K.id)[key] = v; upd(); textsChanged(true); redrawTile(K.id); }, title)); };
+            if (u.indexOf("G") >= 0) { add("c1", "Gradient: first colour"); add("c2", "Gradient: second colour"); } else add("fill", "Text colour");
+            if (u.indexOf("A") >= 0) add("acc", "Accent colour");
+            if (u.indexOf("H") >= 0) add("glow", "Glow colour");
+            glowRow.style.display = K.glow ? "" : "none";
+            var An = UK_CAP.anim(K.a), E0 = UK_CAP.exitOf(An, K.x || "");
+            animSel.options[0].textContent = "Auto: " + An.name;
+            animSel.value = animOf(K.id);
+            exitSel.options[0].textContent = "Auto: " + (E0.own ? "Reverse" : E0.name);
+            exitSel.value = exitOf(K.id);
+        };
+
+        /* ---- the tiles */
+        var drawTile = function (c, p, t) {
+            if (p.ac) { var o = acStyle(p.id); o.thumb = t === undefined; A.draw(c, t || 0, o); return; }
+            if (p.saas) {
+                var lk = taLook(p.id), opts = { mode: t === undefined ? "in" : st.mode, inDur: 1, outDur: 0.8, hold: t === undefined ? 1 : 0.8, accent: fxOf(p.id) ? accOf(p.id) : "#FFFFFF", maxW: 260 };
+                var tt = t === undefined ? (p.saas.loop ? 0.6 : 1.03) : t;
+                if (lk) { var o3 = optsFor(p.id); o3.mode = opts.mode; o3.inDur = 1; o3.hold = opts.hold; UKCapPrev.drawSaas(c, tt, o3); return; }
+                if (t !== undefined) { opts.inDur = st.inDur; opts.outDur = st.outDur; }
+                UKTextPrev.draw(c, p.saas, tt, opts);
+                return;
+            }
+            var o2 = optsFor(p.id);
+            if (t === undefined) { o2.thumb = true; UKCapPrev.draw(c, 0, o2); } else { o2.mode = "in"; UKCapPrev.draw(c, t, o2); }
+        };
+        var redrawTile = function (id) {
+            var t = lib && lib.querySelector('[data-id="' + id + '"]'), p = C.find(cat.list, id);
+            if (!t || !p) return;
+            t.classList.toggle("dirty", !!(p.ac && ACLIB.dirty(p.ac)));
+            try { drawTile(t.querySelector("canvas"), p); } catch (e) { }
+        };
+        var renameTile = function (p, tile) {         /* an Auto Caption style's name, typed on its tile */
+            var nm = tile.querySelector(".pn"), inp = h("input", { type: "text", value: ACLIB.item(p.ac).name, class: "acname" });
+            nm.replaceWith(inp); inp.focus(); inp.select();
+            var fin = false, done = function (ok) { if (fin) return; fin = true; if (ok && inp.value.trim()) ACLIB.rename(p.ac, inp.value.trim()); capsRefresh(); lib.rebuild(); buildSettings(); };
+            inp.addEventListener("keydown", function (k) { if (k.key === "Enter") done(true); if (k.key === "Escape") done(false); });
+            inp.addEventListener("blur", function () { done(true); });
+            inp.addEventListener("click", function (k) { k.stopPropagation(); });
+        };
         lib = library(cat, st, {
-            draw: function (c, p) {
-                if (p.saas) { UKTextPrev.draw(c, p.saas, p.saas.loop ? 0.6 : 1.03, { mode: "in", inDur: 1, outDur: 0.8, hold: 1, accent: fxOf(p.id) ? accOf(p.id) : "#FFFFFF", maxW: 260 }); return; }
-                var o = optsFor(p.id); o.thumb = true; UKCapPrev.draw(c, 0, o);
+            draw: function (c, p) { drawTile(c, p); },
+            anim: function (c, p, t) { drawTile(c, p, t); },
+            filter: function (p) { var g = st.group || "all"; return g === "all" || (g === "anims" ? !!p.saas : (g === "ac" ? !!p.ac : !p.saas && !p.ac)); },
+            dirty: function (p) { return !!(p.ac && ACLIB.dirty(p.ac)); },
+            cls: function (p) { return p.ac ? "acst" : ""; },
+            menu: function (p, tile) {
+                if (!p.ac) return null;
+                return [
+                    ["Duplicate", function () { var c = ACLIB.dup(p.ac); capsRefresh(); st.sel = "ac_" + c.id; save(); lib.rebuild(); buildSettings(); restore(); }],
+                    ["Save", function () { ACLIB.save1(p.ac); capsRefresh(); lib.rebuild(); buildSettings(); }, !ACLIB.dirty(p.ac)],
+                    ["Rename", function () { renameTile(p, tile); }],
+                    ["Delete", function () {
+                        if (!confirm("Delete the style \"" + ACLIB.item(p.ac).name + "\"?")) return;
+                        ACLIB.del(p.ac); capsRefresh();
+                        if (!C.find(cat.list, st.sel)) st.sel = "ac_" + ACLIB.load().list[0].id;
+                        save(); lib.rebuild(); buildSettings(); restore();
+                    }, false, true]
+                ];
             },
-            anim: function (c, p, t) {
-                if (p.saas) { UKTextPrev.draw(c, p.saas, t, { mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: 0.8, accent: fxOf(p.id) ? accOf(p.id) : "#FFFFFF", maxW: 260 }); return; }
-                var o = optsFor(p.id); o.mode = "in"; UKCapPrev.draw(c, t, o);
-            },
-            filter: function (p) { var g = st.group || "all"; return g === "all" || (g === "anims" ? !!p.saas : !p.saas); },
             onPick: function (p) {
                 if (p.custom) { stopLink(); return; }
-                buildLook();
-                if (linking) { finishLink(p); return; }
+                if (!isAC(p.id)) { st.lastStyle = p.id; save(); }
+                /* the settings above change with the kind of tile: the picked tile stays where it is under the mouse */
+                var tl = lib.querySelector('[data-id="' + p.id + '"]'), y0 = tl ? tl.getBoundingClientRect().top : 0;
+                buildSettings();
+                if (tl) { var dy = tl.getBoundingClientRect().top - y0; if (Math.abs(dy) > 1) view.scrollTop += dy; }
+                if (linking) { if (isAC(p.id)) { stopLink(); return; } finishLink(p); return; }
                 showLook(p.id); player.t = 0;
             },
             onHover: function (p) { hoverLook = p && !p.custom ? p.id : null; if (hoverLook) showLook(hoverLook); else restore(); }
         });
-        var groupRow = row(null, seg([["all", "All"], ["styles", "Caption styles"], ["anims", "Text animations"]], st.group || "all", function (v) { st.group = v; save(); if (lib) lib.rebuild(); }));
+        var groupRow = row(null, seg([["all", "All"], ["styles", "Styles"], ["anims", "Animations"], ["ac", "Auto Captions"]], st.group || "all", function (v) { st.group = v; save(); if (lib) lib.rebuild(); }));
         stylesSec = section("Styles", groupRow, lib);
         view.appendChild(stylesSec);
-        showLook(selId());
+        buildSettings();
         player.start();
         grab();
         if (CEP) call("gfxComp", {}).then(function (r) { if (r.ok && r.data && r.data.w) { compAct = { w: r.data.w, h: r.data.h }; shape(); textsChanged(true); } });
         textsChanged(true);
-        /* Apply: the texts, placed where they are said (when a Text holds something); else the style on the selected layers */
-        var applyTexts = function () {
-            if (!vs.words || !vs.words.length) { status("Transcribe the voice first", "err"); return; }
-            var R = titlesFor(vs.words);
+
+        /* ---- Apply */
+        var applyTitles = function (R, miss) {
             if (!R.titles.length) { status("None of the texts was found in the speech", "err"); return; }
-            var looks = {}, miss = R.report.filter(function (x) { return !x.found; }).length;
+            var looks = {};
             UKCapText.looksOf(R.titles).forEach(function (id) { looks[id] = lookSpec(id); });
             var enc = R.titles.map(function (T) {
                 return { t0: T.t0, t1: T.t1, tOut: T.tOut, lines: T.lines.map(function (l) { return { runs: l.runs.map(function (r) {
                     return { look: r.look, words: r.words.map(function (w) { return { t: encodeURIComponent(w.t), ts: w.ts, te: w.te, acc: w.acc }; }) };
                 }) }; }) };
             });
-            var a = { titles: enc, looks: looks, size: place.size, posY: place.posY, just: place.just, margin: 8, mul: 1 / (place.speed || 1), lead: 0.03, path: vs.src ? encodeURIComponent(vs.src.path || "") : "" };
+            var a = { titles: enc, looks: looks, size: place.size, posY: place.posY, just: place.just, margin: 8, mul: 1 / (place.speed || 1), path: vs.src ? encodeURIComponent(vs.src.path || "") : "" };
             if (vs.src) a.src = { start: vs.src.start, stretch: vs.src.stretch, inPoint: vs.src.inPoint, outPoint: vs.src.outPoint };
             run("capTexts", a, function (d) { return d.titles + " texts, " + d.layers + " layers"; }, btnApply).then(function (r) {
                 if (r.ok && miss) status(miss + (miss === 1 ? " sentence was" : " sentences were") + " not found in the speech", "err");
             });
         };
+        /* an Auto Caption style on the whole transcript: its rig (a null with every control, one text layer per caption) */
+        var applyAC = function (id) {
+            var s = acStyle(id), c = compSize(), L = A.layout(s, c), a = { blocks: A.blocks(vs.words, s, c), path: vs.src ? encodeURIComponent(vs.src.path || "") : "" };
+            if (vs.src) a.src = { start: vs.src.start, stretch: vs.src.stretch, inPoint: vs.src.inPoint, outPoint: vs.src.outPoint };
+            A.KEYS.forEach(function (k) { a[k] = s[k]; });
+            a.maxChars = L.maxChars; a.posY = L.posY; a.posX = L.posX;
+            run("autoCaption", a, function (d) { return d.captions + " captions"; }, btnApply);
+        };
         btnApply.onclick = applyWith(cat, st, function () {
-            if (hasTexts()) { applyTexts(); return; }
             var sid = selId();
+            if (hasTexts()) {
+                if (!hasWords()) { status("Transcribe the voice first", "err"); return; }
+                var R = titlesFor(vs.words);
+                applyTitles(R, R.report.filter(function (x) { return !x.found; }).length);
+                return;
+            }
+            if (hasWords()) { if (isAC(sid)) applyAC(sid); else applyTitles(titlesAll(sid), 0); return; }
+            if (isAC(sid)) { status("Transcribe the voice first", "err"); return; }
             if (isTA(sid)) {                                /* a SaaS Text animation on the selected text layers, as SaaS Text applies it */
-                run("text", { id: UK_CAP.saasId(sid), mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: st.hold, text: st.text, accent: accOf(sid), noAccent: !fxOf(sid) },
-                    function (d) { return "Animated: " + (d.layers || []).join(", "); }, btnApply);
+                var lk = taLook(sid), a2 = { id: UK_CAP.saasId(sid), mode: st.mode, inDur: st.inDur, outDur: st.outDur, hold: st.hold, text: st.text, accent: accOf(sid), noAccent: !fxOf(sid) };
+                if (lk && fxOf(sid)) { a2.look = lk; a2.lookOpts = { colors: UK_CAP.colors(UK_CAP.look(lk), st.ov[lk]), fx: true, font: true, glow: st.glow }; var LK = UK_CAP.look(lk); if (LK.acc) a2.accent = a2.lookOpts.colors.acc; }
+                run("text", a2, function (d) { return "Animated: " + (d.layers || []).join(", "); }, btnApply);
                 return;
             }
             var K = cur();
@@ -2388,15 +2685,12 @@
         btnApply.onclick = applyWith(cat, st, function () { apply(); });
     }
 
-    /* ------------------------------------------------------ auto captions */
+    /* ------------------------------------------------- voice (Captions) */
     /* the voice layer's file (a big video: its sound, extracted by After Effects) -> ElevenLabs Speech to Text
-       (js/autocap.js) -> words with times, shown here to be corrected -> Apply builds the caption rig (jsx/autocap.jsx).
-       Styles: ready-made ones (UKAutoCap.PRESETS) and the user's own, kept in <userData>/UltimateKit/autocap/styles.json
-       ({ list: [{id, name, s}], drafts: {id: s} }: drafts = changed, not saved yet; ... menu = Duplicate / Save / Delete,
-       "Save all"). The API key is kept in .../autocap/key.txt, so every After Effects version finds it. The preview shows
-       the comp's own frame in the comp's own shape. */
-    /* the voice, the same in Captions and Auto Captions: the ElevenLabs key (a file in <userData>/UltimateKit/autocap, so
-       every After Effects version finds it), languages, model, names, replace rules and the transcribed words (state
+       (js/autocap.js) -> words with times, shown to be corrected. Auto Captions is part of Captions now (2026-12-08):
+       its styles are Captions tiles (ACLIB), its rig is built by jsx/autocap.jsx. The API key is kept in
+       <userData>/UltimateKit/autocap/key.txt, so every After Effects version finds it. */
+    /* the voice: the ElevenLabs key, languages, model, names, replace rules and the transcribed words (state
        "autocap"). hooks: { onWords() the words changed, onSource(s) the voice layer was read, onDone() transcribed } */
     function voiceKit(hooks) {
         hooks = hooks || {};
@@ -2506,245 +2800,6 @@
                 img.src = "file:///" + p.replace(/^\/+/, "") + "?t=" + Date.now();
             });
         }).catch(function () { });
-    }
-
-    function pageAutoCap(cat) {
-        var st = state(cat.id, { lang: "ka", second: "en", model: "scribe_v2", terms: "", rules: "", words: null, src: null, comp: null, sel: "ac1" });
-        var A = UKAutoCap, dir = fs ? userDir("autocap") : "", STY = dir + "/styles.json";
-        var rd = function (p) { if (!fs) return ""; try { var r = fs.readFile(p); return r.err ? "" : String(r.data || ""); } catch (e) { return ""; } };
-        var wr = function (p, txt) { if (!fs) return true; try { return !fs.writeFile(p, txt).err; } catch (e) { return false; } };
-        /* ---- styles */
-        var lib = null;
-        try { lib = JSON.parse(fs ? (rd(STY) || "null") : JSON.stringify(STORE.acStyles || null)); } catch (e0) { lib = null; }
-        var seed = function () { return A.PRESETS.map(function (p) { return { id: p.id, name: p.name, s: A.style(p.s) }; }); };
-        if (!lib || !lib.list || !lib.list.length) lib = { list: seed(), drafts: {} };
-        lib.drafts = lib.drafts || {};
-        var saveT = 0, persist = function () {
-            clearTimeout(saveT);
-            saveT = setTimeout(function () { if (fs) { if (!wr(STY, JSON.stringify(lib))) status("Could not save the styles file", "err"); } else { STORE.acStyles = lib; save(); } }, 250);
-        };
-        var item = function (id) { for (var i = 0; i < lib.list.length; i++) if (lib.list[i].id === id) return lib.list[i]; return null; };
-        if (!item(st.sel)) st.sel = lib.list[0].id;
-        var cur = function () { return item(st.sel) || lib.list[0]; };
-        var styleOf = function (p) { return A.style(lib.drafts[p.id] || p.s); };
-        var cs = function () { return styleOf(cur()); };
-
-        var cv = h("canvas", { class: "preview cine" }), player = new A.Player(cv), bg = null;
-        preview = player;
-        var bgGain = 1, opts = function () { var o = cs(); o.words = st.words; o.comp = st.comp; o.bg = bg; o.bgGain = bgGain; return o; };
-        var shape = function () {
-            var c = st.comp, vert = c && c.h > c.w * 1.05;
-            cv.style.aspectRatio = c ? (c.w + " / " + c.h) : "";
-            cv.style.height = vert ? "min(40vh, 280px)" : "";
-        };
-        var upd = function () { save(); player.set(opts()); };
-        shape(); player.set(opts()); view.appendChild(cv);
-        /* the comp's own frame under the captions (After Effects renders it at the playhead) */
-        var grabFrame = function () {
-            if (!CEP) return;
-            call("acFrame", {}).then(function (r) {
-                if (!r.ok || !r.data || !r.data.path) return;
-                var p = decodeURIComponent(r.data.path);
-                st.comp = { w: r.data.w, h: r.data.h }; bgGain = r.data.bpc === 32 ? 10 : 1; save(); shape(); player.set(opts());
-                return waitFile(p, 30000).then(function () {
-                    var img = new Image();
-                    img.onload = function () { bg = img; player.set(opts()); };
-                    img.src = "file:///" + p.replace(/^\/+/, "") + "?t=" + Date.now();
-                });
-            }).catch(function () { });
-        };
-
-        var pair = function (a, b) { return h("div", { class: "row grow", style: "gap:10px;min-height:0" }, a, b); };
-        /* the voice (the same as in Captions): key, languages, model, names, replace rules, the words */
-        var V = voiceKit({ onWords: function () { upd(); player.t = 0; }, onSource: function () { shape(); }, onDone: function () { grabFrame(); } });
-        var renderWords = V.renderWords;
-        view.appendChild(section("Voice", h("div", { class: "card" }, V.rows, V.buttons)));
-        view.appendChild(V.words);
-
-        /* ---- the styles: tiles (... = Duplicate / Save / Delete), Save all; the selected one's settings below */
-        var grid = h("div", { class: "grid acstyles" }), ctl = h("div", {}), menu = null;
-        var closeMenu = function () { if (menu && menu.parentNode) menu.parentNode.removeChild(menu); menu = null; };
-        document.addEventListener("click", closeMenu);
-        var commit = function (id) { var p = item(id); if (p && lib.drafts[id]) { p.s = A.style(lib.drafts[id]); delete lib.drafts[id]; } };
-        var uniq = function (base) { var n = base, k = 2, has = function (x) { return lib.list.some(function (p) { return p.name === x; }); }; while (has(n)) n = base + " " + k++; return n; };
-        var actions = {
-            dup: function (p) {
-                var c = { id: "my" + Date.now().toString(36), name: uniq(p.name + " copy"), s: styleOf(p) };
-                lib.list.splice(lib.list.indexOf(p) + 1, 0, c);
-                st.sel = c.id; save(); persist(); build(); status("Duplicated: " + c.name, "ok");
-            },
-            save: function (p) { commit(p.id); persist(); build(); status("Saved: " + p.name, "ok"); },
-            del: function (p) {
-                if (!confirm("Delete the style \"" + p.name + "\"?")) return;
-                lib.list.splice(lib.list.indexOf(p), 1); delete lib.drafts[p.id];
-                if (!lib.list.length) lib.list = seed();
-                if (!item(st.sel)) st.sel = lib.list[0].id;
-                save(); persist(); build();
-            }
-        };
-        var tileFor = function (p) {
-            var cvT = h("canvas"), dots = h("button", { class: "dots", title: "Duplicate / Save / Delete", html: '<svg viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg>' });
-            var nm = h("div", { class: "pn", text: p.name, title: p.name });
-            var t = h("div", { class: "preset" + (p.id === cur().id ? " on" : "") + (lib.drafts[p.id] ? " dirty" : ""), "data-id": p.id }, cvT, dots, nm);
-            t.addEventListener("click", function () { if (st.sel === p.id) return; st.sel = p.id; save(); build(); });
-            dots.addEventListener("click", function (e) {
-                e.stopPropagation();
-                var had = menu && menu.parentNode === t; closeMenu(); if (had) return;
-                menu = h("div", { class: "acmenu" });
-                [["dup", "Duplicate"], ["save", "Save"], ["del", "Delete"]].forEach(function (a) {
-                    var b = h("button", { text: a[1], class: a[0] === "del" ? "danger" : "" });
-                    if (a[0] === "save" && !lib.drafts[p.id]) b.setAttribute("disabled", "");
-                    b.addEventListener("click", function (e2) { e2.stopPropagation(); closeMenu(); actions[a[0]](p); });
-                    menu.appendChild(b);
-                });
-                t.appendChild(menu);
-            });
-            /* double-click the name: rename */
-            nm.addEventListener("dblclick", function (e) {
-                e.stopPropagation();
-                var inp = h("input", { type: "text", value: p.name, class: "acname" });
-                nm.replaceWith(inp); inp.focus(); inp.select();
-                var done = function (ok) { if (ok && inp.value.trim()) { p.name = inp.value.trim(); persist(); } build(); };
-                inp.addEventListener("keydown", function (k) { if (k.key === "Enter") done(true); if (k.key === "Escape") done(false); });
-                inp.addEventListener("blur", function () { done(true); });
-                inp.addEventListener("click", function (k) { k.stopPropagation(); });
-            });
-            requestAnimationFrame(function () { try { var o = styleOf(p); o.thumb = true; A.draw(cvT, 0, o); } catch (e3) { } });
-            return t;
-        };
-        var saveAll = h("button", { class: "btn small", text: "Save all" });
-        saveAll.addEventListener("click", function () { var n = Object.keys(lib.drafts).length; Object.keys(lib.drafts).forEach(commit); persist(); build(); status(n ? "Saved " + n + (n === 1 ? " style" : " styles") : "Everything is saved", "ok"); });
-        /* one setting of the selected style changed: it becomes a draft (dot on its tile) until saved */
-        var edit = function (key, v) {
-            var p = cur();
-            if (!lib.drafts[p.id]) lib.drafts[p.id] = A.style(p.s);
-            lib.drafts[p.id][key] = v;
-            persist(); upd();
-            var t = grid.querySelector('[data-id="' + p.id + '"]');
-            if (t) { t.classList.add("dirty"); var c = t.querySelector("canvas"); try { var o = styleOf(p); o.thumb = true; A.draw(c, 0, o); } catch (e4) { } }
-        };
-        /* ---- Character (like After Effects' own Character panel): font family + style, size, leading, kerning,
-           tracking, fill + stroke, scales, baseline shift, tsume, faux bold / italic, caps, super / subscript, alignment */
-        var fonts = null;
-        var loadFonts = function () {
-            if (fonts) return Promise.resolve(fonts);
-            if (!CEP) { fonts = [{ f: "Arial", s: [["Regular", "ArialMT"], ["Bold", "Arial-BoldMT"]] }, { f: "Montserrat", s: [["SemiBold", "Montserrat-SemiBold"], ["ExtraBold", "Montserrat-ExtraBold"]] }, { f: "Segoe UI", s: [["Regular", "SegoeUI"], ["Bold", "SegoeUI-Bold"]] }]; return Promise.resolve(fonts); }
-            return call("acFonts", {}).then(function (r) { fonts = (r.ok && r.data && r.data.fonts) || []; return fonts; });
-        };
-        var famOf = function (ps) { for (var i = 0; fonts && i < fonts.length; i++) for (var k = 0; k < fonts[i].s.length; k++) if (fonts[i].s[k][1] === ps) return [fonts[i], fonts[i].s[k][0]]; return null; };
-        var num = function (v, step, w, onCh) { var i = h("input", { type: "number", value: v, step: step || 1, style: "max-width:" + (w || 70) + "px" }); i.addEventListener("change", function () { onCh(Number(i.value) || 0); }); return i; };
-        var characterCard = function (s) {
-            var shortSide = function () { var c = st.comp || { w: 1920, h: 1080 }; return Math.min(c.w, c.h); };
-            var fam = h("select", {}), sty = h("select", {});
-            var fillFam = function () {
-                fam.innerHTML = ""; fam.appendChild(h("option", { value: "", text: "Auto (fits the language)" }));
-                (fonts || []).forEach(function (f) { fam.appendChild(h("option", { value: f.f, text: f.f })); });
-                var cur = s.font ? famOf(s.font) : null;
-                fam.value = cur ? cur[0].f : "";
-                fillSty(cur ? cur[0] : null, cur ? cur[1] : "");
-            };
-            var fillSty = function (f, styleName) {
-                sty.innerHTML = "";
-                if (!f) { sty.appendChild(h("option", { value: "", text: "-" })); sty.disabled = true; return; }
-                sty.disabled = false;
-                f.s.forEach(function (x) { sty.appendChild(h("option", { value: x[1], text: x[0] })); });
-                var pick = f.s.filter(function (x) { return x[0] === styleName; })[0] || f.s.filter(function (x) { return /^(Regular|Bold)$/i.test(x[0]); })[0] || f.s[0];
-                sty.value = pick[1];
-            };
-            var setFont = function () {
-                var f = (fonts || []).filter(function (x) { return x.f === fam.value; })[0];
-                if (!f) { edit("font", ""); edit("fontFam", ""); edit("fontStyle", ""); return; }
-                var x = f.s.filter(function (y) { return y[1] === sty.value; })[0] || f.s[0];
-                edit("font", x[1]); edit("fontFam", f.f); edit("fontStyle", x[0]);
-            };
-            fam.addEventListener("change", function () { var f = (fonts || []).filter(function (x) { return x.f === fam.value; })[0]; fillSty(f, ""); setFont(); });
-            sty.addEventListener("change", setFont);
-            loadFonts().then(fillFam);
-            var px = num(Math.round(shortSide() * s.size / 100), 1, 70, function (v) { edit("size", Math.max(1, v) / shortSide() * 100); });
-            var lead = num(s.leading || 0, 1, 70, function (v) { edit("leading", Math.max(0, v)); }); lead.title = "Leading (0 = Auto)";
-            var kern = h("select", { style: "max-width:110px" });
-            [["metrics", "Metrics"], ["optical", "Optical"], ["none", "0"]].forEach(function (o) { kern.appendChild(h("option", { value: o[0], text: o[1] })); });
-            kern.value = s.kern; kern.addEventListener("change", function () { edit("kern", kern.value); });
-            var trk = num(s.tracking, 10, 70, function (v) { edit("tracking", v); });
-            var sw = num(s.strokeW, 0.5, 60, function (v) { edit("strokeW", Math.max(0, v)); edit("stroke", v > 0); });
-            var ord = h("select", { style: "max-width:130px" });
-            [["0", "Fill over stroke"], ["1", "Stroke over fill"]].forEach(function (o) { ord.appendChild(h("option", { value: o[0], text: o[1] })); });
-            ord.value = s.strokeOver ? "1" : "0"; ord.addEventListener("change", function () { edit("strokeOver", ord.value === "1"); });
-            var flag = function (key, text, title, val) {
-                var b = h("button", { class: "acflag" + ((val === undefined ? s[key] : s[key] === val) ? " on" : ""), text: text, title: title });
-                b.addEventListener("click", function () {
-                    if (val === undefined) { edit(key, !cs()[key]); b.classList.toggle("on"); return; }
-                    var now = cs()[key] === val ? "none" : val; edit(key, now);
-                    Array.prototype.forEach.call(b.parentNode.querySelectorAll('[data-k="' + key + '"]'), function (x) { x.classList.toggle("on", now === x.dataset.v); });
-                });
-                if (val !== undefined) { b.dataset.k = key; b.dataset.v = val; }
-                return b;
-            };
-            var flags = h("div", { class: "acflags" }, flag("fauxBold", "T", "Faux Bold"), flag("fauxItalic", "T", "Faux Italic"), flag("caps", "TT", "All Caps", "all"), flag("caps", "Tt", "Small Caps", "small"),
-                flag("script", "T¹", "Superscript", "super"), flag("script", "T₁", "Subscript", "sub"));
-            flags.children[0].style.fontWeight = "800"; flags.children[1].style.fontStyle = "italic";
-            var cell = function (label, el) { return h("label", { class: "accell" }, h("span", { text: label }), el); };
-            return section("Character", h("div", { class: "card" },
-                row("Font", fam),
-                row("Style", sty),
-                row("Size", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, cell("px", px), cell("Leading", lead))),
-                row("Kerning", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, kern, cell("Tracking", trk))),
-                row("Fill", swatch(s.color, function (v) { edit("color", v); }, "Fill colour")),
-                row("Stroke", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, swatch(s.strokeColor, function (v) { edit("strokeColor", v); }, "Stroke colour"), cell("px", sw), ord)),
-                row("Scale", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, cell("V %", num(s.vScale, 1, 60, function (v) { edit("vScale", v || 100); })), cell("H %", num(s.hScale, 1, 60, function (v) { edit("hScale", v || 100); })))),
-                row("Shift", h("div", { class: "row grow", style: "gap:8px;min-height:0" }, cell("Baseline", num(s.baseline, 1, 60, function (v) { edit("baseline", v); })), cell("Tsume %", num(s.tsume, 5, 60, function (v) { edit("tsume", Math.max(0, Math.min(100, v))); })))),
-                row(null, flags),
-                row("Align", seg([["left", "Left"], ["center", "Centre"], ["right", "Right"]], s.just, function (v) { edit("just", v); }))));
-        };
-        var buildCtl = function () {
-            var s = cs(), sl = function (key, min, max, step, unit, zero) { return slider(min, max, step, s[key], unit, function (v) { edit(key, v); }, zero); };
-            var tg = function (key) { return toggle(s[key], function (v) { edit(key, v); }); };
-            var sw = function (key, title) { return swatch(s[key], function (v) { edit(key, v); }, title); };
-            var ent = h("select", {});
-            [["none", "No entrance"], ["fade", "Fade"], ["rise", "Rise"], ["pop", "Pop"], ["slide", "Slide"]].forEach(function (o) { ent.appendChild(h("option", { value: o[0], text: o[1] })); });
-            ent.value = s.entrance; ent.addEventListener("change", function () { edit("entrance", ent.value); });
-            ctl.innerHTML = "";
-            ctl.appendChild(characterCard(s));
-            ctl.appendChild(section("Caption", h("div", { class: "card" },
-                row("Words", sl("maxWords", 0, 10, 1, "", "Auto")),
-                row("Line length", sl("maxChars", 0, 60, 1, "", "Auto")),
-                row("Punctuation", tg("punct")),
-                row("Height", sl("posY", 0, 95, 1, "%", "Auto")),
-                row("Across", sl("posX", 0, 95, 1, "%", "Centre")),
-                row("Entrance", ent),
-                row("Shadow", tg("shadow")))));
-            ctl.appendChild(section("Spoken word", h("div", { class: "card" },
-                row("Highlight", pair(sw("hlColor", "Colour of the spoken word"), tg("hl"))),
-                row("Scale", sl("scale", 100, 140, 1, "%")),
-                row("Not said yet", sl("upcoming", 0, 100, 5, "%")),
-                row("Word box", pair(sw("wboxColor", "Colour of the box behind the spoken word"), tg("wbox"))),
-                row("Box opacity", sl("wboxOp", 0, 100, 5, "%")),
-                row("Box corners", sl("wboxRound", 0, 100, 5, "%")))));
-            ctl.appendChild(section("Caption box", h("div", { class: "card" },
-                row("Box", pair(sw("boxColor", "Colour of the box behind the whole caption"), tg("box"))),
-                row("Opacity", sl("boxOp", 0, 100, 5, "%")),
-                row("Corners", sl("boxRound", 0, 100, 5, "%")))));
-        };
-        var build = function () {
-            closeMenu();
-            grid.innerHTML = "";
-            lib.list.forEach(function (p) { grid.appendChild(tileFor(p)); });
-            buildCtl(); upd();
-        };
-        var bar = h("div", { class: "acbar" }, h("div", { class: "label", text: "Styles" }), saveAll);
-        view.appendChild(h("div", { class: "section" }, bar, grid));
-        view.appendChild(ctl);
-        build(); renderWords();
-        player.start();
-        grabFrame();
-        btnApply.onclick = function () {
-            if (!st.words || !st.words.length) { status("Transcribe the voice first", "err"); return; }
-            var s = cs(), L = A.layout(s, st.comp), a = { blocks: A.blocks(st.words, s, st.comp), path: st.src ? encodeURIComponent(st.src.path || "") : "" };
-            if (st.src) a.src = { start: st.src.start, stretch: st.src.stretch, inPoint: st.src.inPoint, outPoint: st.src.outPoint };
-            A.KEYS.forEach(function (k) { a[k] = s[k]; });
-            a.maxChars = L.maxChars; a.posY = L.posY; a.posX = L.posX;
-            run("autoCaption", a, function (d) { return d.captions + " captions"; }, btnApply);
-        };
     }
 
     /* --------------------------------------------------------- flag wave */
@@ -2922,6 +2977,12 @@
 
     /* ============================================================ start */
     function boot() {
+        if (STORE.last === "autocap") {               // (Auto Captions is part of Captions now: its styles under "Auto Captions")
+            var cs = STORE.captions = STORE.captions || {};
+            cs.group = "ac";
+            if (STORE.autocap && STORE.autocap.sel) cs.sel = "ac_" + STORE.autocap.sel;
+            STORE.last = "captions"; save();
+        }
         var last = STORE.last && CATS.filter(function (c) { return c.id === STORE.last; })[0];
         if (last) open(last); else home();
         call("loadStatus", {}).then(function (r) {

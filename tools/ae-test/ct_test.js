@@ -20,7 +20,12 @@ let r = X.build([{ id: "f1", text: "რასაც არ უნდა ეძ�
 ok(r.titles.length === 2, "two sentences -> two titles");
 ok(Math.abs(r.titles[0].t0 - words[0].s) < 1e-6, "sentence 1 starts at its first word " + r.titles[0].t0);
 ok(Math.abs(r.titles[1].t0 - words[at("ნებისმიერი")].s) < 1e-6, "sentence 2 starts at 'ნებისმიერი'");
-ok(r.titles[0].tOut >= r.titles[0].t1 + 0.35 - 1e-9 && r.titles[0].tOut <= r.titles[1].t0 + 0.4, "title 1 leaves as title 2 comes " + r.titles[0].tOut.toFixed(2) + " (next " + r.titles[1].t0 + ")");
+ok(r.titles[0].tOut <= r.titles[1].t0 - 0.03 + 1e-9 && r.titles[0].tOut > r.titles[0].last, "title 1 is gone before title 2 comes in " + r.titles[0].tOut.toFixed(2) + " (next comes in at " + (r.titles[1].t0 - 0.03).toFixed(2) + ")");
+// the whole transcript (no texts written): one title per caption group, no two at once, none before its first word
+const groups = [{ i0: 0, i1: 4 }, { i0: 4, i1: 8 }, { i0: 8, i1: 11 }];
+const rw = X.fromWords(words.map((w, i) => i === 3 ? Object.assign({}, w, { p: "," }) : w), groups, { defLook: "cp43", hold: 1, lead: 0.03 });
+ok(rw.titles.length === 3 && rw.titles.every((T, i) => i === 0 || rw.titles[i - 1].tOut <= T.t0 - 0.03 + 1e-9) && rw.titles.every((T) => T.t0 === words[Number(T.key.split(".")[1]) * 4].s), "whole transcript: 3 captions, no overlaps, each at its first word");
+ok(rw.titles[0].lines[0].runs[0].words[3].t.slice(-1) === ",", "commas kept");
 const r2 = X.build([{ id: "h", text: "რასაც არ უნდა ეძებდე. ერთი ორჯერ", look: "cp39", links: [] }], words, { hold: 0.8 });
 ok(Math.abs(r2.titles[0].tOut - (r2.titles[0].t1 + 0.8)) < 1e-9, "a pause after it: it stays Hold seconds");
 // the look's own accent: Red Line Swap = last line; one line -> its last word

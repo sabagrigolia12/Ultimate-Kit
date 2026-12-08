@@ -26,7 +26,11 @@ const fields = SAAS ? [
 const W = Number(process.argv[2] || 1080), H = Number(process.argv[3] || 1920), fsC = Math.min(W, H) * 0.07;
 const R = X.build(fields, words, { defLook: "cp39", maxW: W * (H > W ? 0.84 : 0.7), hold: 1, lead: 0.03, measure: (s, look, acc) => s.length * fsC * 0.62 * (!U.isSaas(look) && acc && U.look(look).acc && U.look(look).acc.sc ? U.look(look).acc.sc : 1) });
 const looks = {};
-X.looksOf(R.titles).forEach((id) => { if (U.isSaas(id)) { looks[id] = { acc: "#7C5CFF", fx: true }; return; } const K = U.look(id); looks[id] = { colors: U.colors(K, {}), fx: true, anim: K.a, exit: K.x || "", glow: 100 }; });
+const LOOK = process.argv[5] === "look";       // a caption style's look under a SaaS animation (field a: Yellow Punch)
+X.looksOf(R.titles).forEach((id) => {
+    if (U.isSaas(id)) { looks[id] = { acc: "#7C5CFF", fx: true }; if (LOOK && id === "ta_st03") { looks[id].look = "cp04"; looks[id].lookColors = U.colors(U.look("cp04"), {}); looks[id].glow = 100; } return; }
+    const K = U.look(id); looks[id] = { colors: U.colors(K, {}), fx: true, anim: K.a, exit: K.x || "", glow: 100 };
+});
 const enc = R.titles.map((T) => ({ t0: T.t0, t1: T.t1, tOut: T.tOut, lines: T.lines.map((l) => ({ runs: l.runs.map((r) => ({ look: r.look, words: r.words.map((w) => ({ t: encodeURIComponent(w.t), ts: w.ts, te: w.te, acc: w.acc })) })) })) }));
 const a = { titles: enc, looks, size: 7, posY: 0, just: "auto", margin: 8, mul: 1, lead: 0.03, path: "", src: { start: 0, stretch: 100, inPoint: 0, outPoint: 30 } };
 fs.writeFileSync(path.join(__dirname, "out", "ct_args.jsx"), "$.global.CT_ARGS = " + JSON.stringify(a) + ";\r\n");

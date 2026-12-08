@@ -215,18 +215,46 @@ var UKCapPrev = (function () {
         g.font = fontOf(U.role(role, str, K.caps), px * sc);
         return g.measureText(K.caps && !U.isGeo(str) ? str.toUpperCase() : str).width;
     }
-    /* a piece of a placed text in a SaaS Text animation: its own preview on a clear canvas, laid over the picture. It
+    /* a SaaS Text animation, with a caption style's look on it when one is chosen ("Look" of a text animation): the
+       animation's own preview (js/textprev.js) in the look's text colour, accent and font, the look's gradient over the
+       letters, drawn on the layer canvas at (x, y); finish() then adds the look's glow, shadow, depth ...
+       o: { look (a LOOKS entry or null), colors, fx (false = plain white), accent, fs (px; else it fits the box), text,
+            mode, inDur, outDur, hold } */
+    function saasOnLay(spec, t, o, x, y, w, h) {
+        var K = o.look || null, fx = o.fx !== false, col = o.colors || (K ? U.colors(K) : null), str = String(o.text || "a");
+        var R = roleFont(U.role(K ? K.f : "sans", str, K ? K.caps : false));
+        var base = fx && K ? col.fill : "#FFFFFF", acc = !fx ? "#FFFFFF" : (K && K.acc ? col.acc : (o.accent || "#7C5CFF"));
+        UKTextPrev.draw(off, spec, t, { px: [w, h], clear: true, fs: o.fs, fam: R.fam, fw: R.w, text: o.text, mode: o.mode, inDur: o.inDur, outDur: o.outDur, hold: o.hold, accent: acc, base: base });
+        if (fx && K && (K.g || 0) >= 100) {
+            var og = off.getContext("2d"), fz = o.fs || h * 0.24, gr = og.createLinearGradient(0, h / 2 - fz * 0.8, 0, h / 2 + fz * 0.4);
+            gr.addColorStop(0, col.c1); gr.addColorStop(1, col.c2);
+            og.save(); og.globalCompositeOperation = "source-atop"; og.globalAlpha = Math.min(1, K.g / 100); og.fillStyle = gr; og.fillRect(0, 0, w, h); og.restore();
+        }
+        lay.getContext("2d").drawImage(off, x, y);
+    }
+    /* the main preview of a text animation (o.saas = its catalog entry, o.look = the look on it or null) */
+    function drawSaas(cv, t, o) {
+        fitCanvas(cv);
+        var g = cv.getContext("2d"), Wc = cv.width, Hc = cv.height, K = o.look || null;
+        g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.filter = "none"; g.globalCompositeOperation = "source-over";
+        g.fillStyle = "#14141a"; g.fillRect(0, 0, Wc, Hc);
+        clearLay();
+        saasOnLay(o.saas, t, o, 0, 0, Wc, Hc);
+        if (K) finish(g, K, o.colors || U.colors(K), o.fx !== false, Hc * 0.2, o.glow, Wc, Hc); else g.drawImage(lay, 0, 0);
+    }
+    /* a piece of a placed text in a SaaS Text animation: its preview on the layer canvas, laid over the picture. It
        starts when its first word is said and plays In / hold / Out over the times After Effects gives it */
-    function saasPart(g, p, T, tt, o, k2, lead, mul) {
+    function saasPart(g, p, T, tt, o, k2, lead, mul, Wc, Hc) {
         var tIn = Math.max(0, p.words[0].ts - lead);
         if (tt < tIn || tt > T.tOut) return;
-        var lk = (o.looks && o.looks[p.look]) || {}, R = roleFont(U.role("sans", p.words.map(function (w) { return w.t; }).join(" "), false));
+        var lk = (o.looks && o.looks[p.look]) || {}, K = lk.look ? U.look(lk.look) : null;
         var tm = U.saasTiming(p.words[0].ts, p.words[p.words.length - 1].ts, tIn, T.tOut, mul), pad = 100 * k2 * 1.6;
         var w = p.T.W * k2 + 2 * pad, h = p.T.H * k2 + 2 * pad, lines = [], cur = -1;
         p.words.forEach(function (x) { if (x.line !== cur) { lines.push([]); cur = x.line; } lines[lines.length - 1].push(x.t); });
-        UKTextPrev.draw(off, saasSpec(p.look), tt - tIn, { px: [w, h], clear: true, fs: 100 * k2, fam: R.fam, fw: R.w, text: lines.map(function (l) { return l.join(" "); }).join(String.fromCharCode(10)),
-            mode: "both", inDur: tm.dIn, outDur: tm.dOut, hold: tm.hold, accent: lk.fx === false ? "#FFFFFF" : (lk.acc || "#7C5CFF") });
-        g.drawImage(off, p.X0 - pad, p.Y0 - pad);
+        clearLay();
+        saasOnLay(saasSpec(p.look), tt - tIn, { look: K, colors: lk.lookColors, fx: lk.fx, accent: lk.acc, fs: 100 * k2, text: lines.map(function (l) { return l.join(" "); }).join(String.fromCharCode(10)),
+            mode: "both", inDur: tm.dIn, outDur: tm.dOut, hold: tm.hold }, p.X0 - pad, p.Y0 - pad, w, h);
+        if (K) finish(g, K, lk.lookColors || U.colors(K), lk.fx !== false, 100 * k2, lk.glow, Wc, Hc); else g.drawImage(lay, 0, 0);
     }
     function drawTitles(cv, t, o) {
         fitCanvas(cv);
@@ -278,7 +306,7 @@ var UKCapPrev = (function () {
                 rows.forEach(function (row) { row.ps.forEach(function (p) { p.X0 = ox + p.ux * k2; p.Y0 = oy + p.uy * k2; parts.push(p); }); });
             }
             parts.forEach(function (p) {
-                if (U.isSaas(p.look)) { saasPart(g, p, T, tt, o, k2, lead, mul); return; }
+                if (U.isSaas(p.look)) { saasPart(g, p, T, tt, o, k2, lead, mul, Wc, Hc); return; }
                 var K = U.look(p.look), lk = (o.looks && o.looks[p.look]) || {}, A = U.anim(lk.anim || K.a), E = U.exitOf(A, lk.exit || K.x || ""), fx = lk.fx !== false;
                 var col = lk.colors || U.colors(K), Tl = p.T;
                 var R = U.reveal(A, p.words.map(function (w) { return { ts: w.ts, te: w.te, n: w.t.replace(/\s/g, "").length, line: w.line }; }), { fd: fd, lead: lead, mul: mul });
@@ -313,11 +341,11 @@ var UKCapPrev = (function () {
         function frame(now) {
             if (!self.running) return;
             self.t += Math.min(0.1, (now - last) / 1000); last = now;
-            if (document.body.contains(self.cv)) { try { if (self.o.titles) drawTitles(self.cv, self.t, self.o); else if (self.o.saas && typeof UKTextPrev !== "undefined") UKTextPrev.draw(self.cv, self.o.saas, self.t, self.o); else draw(self.cv, self.t, self.o); } catch (e) { } }
+            if (document.body.contains(self.cv)) { try { if (self.o.titles) drawTitles(self.cv, self.t, self.o); else if (self.o.ac && typeof UKAutoCap !== "undefined") UKAutoCap.draw(self.cv, self.t, self.o.ac); else if (self.o.saas && typeof UKTextPrev !== "undefined") drawSaas(self.cv, self.t, self.o); else draw(self.cv, self.t, self.o); } catch (e) { } }
             requestAnimationFrame(frame);
         }
         requestAnimationFrame(frame);
     };
     Player.prototype.stop = function () { this.running = false; };
-    return { draw: draw, drawTitles: drawTitles, measure: measure, Player: Player };
+    return { draw: draw, drawTitles: drawTitles, drawSaas: drawSaas, measure: measure, Player: Player };
 })();

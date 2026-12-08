@@ -406,8 +406,17 @@ UK.CT.layer = function (comp, words, look, a, fs, just) {
     else d.justification = ParagraphJustification.CENTER_JUSTIFY;
     td.setValue(d);
     L.comment = UK.CT.TAG;
-    /* a SaaS Text animation: a plain white text in the bold font; the preset comes with its timing (UK.CT.animate) */
-    if (saas) return { L: L, K: K, saas: UK_CAP.saasId(look), lk: lk, words: words, str: str, acc: [] };
+    /* a SaaS Text animation: a plain white text in the bold font, or a caption style's look under it (its "Look" in
+       Captions: font, colours, gradient, glow, shadow; its accent colour becomes the animation's accent); the preset
+       comes with its timing (UK.CT.animate) */
+    if (saas) {
+        var LK = lk.look && lk.fx !== false ? UK_CAP.find(UK_CAP.LOOKS, lk.look) : null;
+        if (LK) {
+            UK.CAP.style(L, LK, { colors: lk.lookColors, fx: true, font: true, accW: [], glow: lk.glow === undefined ? 100 : lk.glow });
+            K = { f: LK.f, caps: LK.caps, acc: null, just: "center" };
+        }
+        return { L: L, K: K, saas: UK_CAP.saasId(look), lk: lk, look: LK, words: words, str: str, acc: [] };
+    }
     var acc = [], q = -1;
     for (i = 0; i < words.length; i++) {
         if (!words[i].acc) continue;
@@ -427,7 +436,7 @@ UK.CT.animate = function (P, a, fs, fd, tOut) {
         var comp = P.L.containingComp, preset = UK.TX.P[P.saas], tIn = UK.snap(comp, Math.max(0, P.words[0].ts - lead));
         if (tIn > P.L.inPoint && tIn < tOut - 2 * fd) { var keepOut = P.L.outPoint; P.L.inPoint = tIn; P.L.outPoint = keepOut; }   // (setting the in point moves a text layer)
         var tm = UK_CAP.saasTiming(P.words[0].ts, P.words[P.words.length - 1].ts, P.L.inPoint, P.L.outPoint, mul);
-        var accS = P.lk.acc || UK_CAT.saasPal[0][0];
+        var accS = P.look && P.look.acc ? UK_CAP.colors(P.look, P.lk.lookColors).acc : (P.lk.acc || UK_CAT.saasPal[0][0]);
         if (preset) UK.TX.applyOne({ id: P.saas, accent: accS, noAccent: P.lk.fx === false, drop: true }, preset, comp, P.L, P.L.inPoint, false, tm.dIn, tm.dOut, tm.hold, accS, "both");
         var MKs = P.L.property("ADBE Marker");
         for (i = 0; i < P.words.length; i++) { try { MKs.setValueAtTime(P.words[i].ts + i * 0.0001, new MarkerValue(P.words[i].t)); } catch (eS) { } }
@@ -455,8 +464,7 @@ UK.CT.title = function (comp, T, a, fs, fd, W, H) {
     for (i = 0; i < T.lines.length; i++) for (j = 0; j < T.lines[i].runs.length; j++) if (T.lines[i].runs[j].look !== look0) single = false;
     var just = (a.just && a.just !== "auto") ? a.just : (UK_CAP.isSaas(look0) ? "center" : (UK_CAP.look(look0).just || "center"));
     var margin = W * (a.margin === undefined ? 8 : Number(a.margin)) / 100, cy = H * Number(a.posY) / 100;
-    var tIn = UK.snap(comp, Math.max(0, T.t0 - (a.lead === undefined ? 0.03 : Number(a.lead)))), tOut = UK.snap(comp, T.tOut);
-    if (tOut < tIn + 2 * fd) tOut = tIn + 2 * fd;
+    var tIn = T.fIn * fd, tOut = T.fOut * fd;                       // whole frames (UK.api.capTexts: no overlap)
     var word = function (w, line) { return { t: decodeURIComponent(w.t), ts: w.ts, te: w.te, acc: w.acc ? 1 : 0, line: line }; };
     var setTime = function (L) { L.startTime = 0; L.inPoint = tIn; L.outPoint = Math.min(comp.duration, tOut); };
     if (single) {
@@ -537,6 +545,18 @@ UK.api.capTexts = function (a) {
     }
     if (!titles.length) throw new Error("None of the texts falls inside the voice layer.");
     if (!(Number(a.posY) > 0)) a.posY = H > W * 1.05 ? 62 : 76;
+    /* strict timing, in whole frames: a text (and each letter / word / line of it) comes in no more than 1-2 frames
+       before it is said (the frame the word starts in, rounded, and one before it), and the one before it has gone by
+       then - its out point is at most this one's in point, so two texts are never on screen together */
+    a.lead = fd;
+    titles.sort(function (x, y) { return x.t0 - y.t0; });
+    for (i = 0; i < titles.length; i++) { titles[i].fIn = Math.max(0, Math.round((titles[i].t0 - fd) / fd)); titles[i].fOut = Math.round(titles[i].tOut / fd); }
+    for (i = 0; i < titles.length; i++) {
+        var Tq = titles[i], Nx = titles[i + 1];
+        if (Nx && Tq.fOut > Nx.fIn) Tq.fOut = Nx.fIn;
+        if (Tq.fOut < Tq.fIn + 2) Tq.fOut = Tq.fIn + 2;
+        if (Nx && Nx.fIn < Tq.fOut) Nx.fIn = Tq.fOut;                // (said almost at once: the next one waits its turn)
+    }
     return UK.atomic(comp, function () {
         /* the previous ones go, with the null's own solid when nothing else uses it */
         var olds = [], mine = function (Ly) { return Ly.comment === UK.CT.TAG || (Ly.parent && Ly.parent.comment === UK.CT.TAG); };
