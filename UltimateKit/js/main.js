@@ -2291,10 +2291,15 @@
         view.appendChild(capSec);
         var capLabel = capSec.querySelector(".label");
 
-        /* ---- an Auto Caption style's settings: one card, tabs (Text = After Effects' Character panel, Caption, Spoken
-           word, Box); a change makes the style a draft (a dot on its tile) until it is saved (its "..." menu, Save all) */
+        /* ---- an Auto Caption style's settings: its Caption window (words per caption, line length, size, place ...: where
+           Placement is for the other tiles) and one card with tabs (Text = After Effects' Character panel, Spoken word,
+           Box); a change makes the style a draft (a dot on its tile) until it is saved (its "..." menu, Save all) */
+        if (st.acTab !== "word" && st.acTab !== "box") st.acTab = "text";
+        var acCapBody = h("div", { class: "card" }), acCapSec = section("Caption", acCapBody), acSizeSl = null, acPx = null;
+        placeSec.parentNode.insertBefore(acCapSec, placeSec.nextSibling);
+        var acShort = function () { var c = compSize(); return Math.min(c.w, c.h); };
         var acBody = h("div", {}), saveAllBtn = h("button", { class: "btn small", text: "Save all" });
-        var acTabs = seg([["text", "Text"], ["cap", "Caption"], ["word", "Spoken word"], ["box", "Box"]], st.acTab, function (v) { st.acTab = v; save(); buildAC(); });
+        var acTabs = seg([["text", "Text"], ["word", "Spoken word"], ["box", "Box"]], st.acTab, function (v) { st.acTab = v; save(); buildACTab(); });
         var acSec = section("Auto Caption", h("div", { class: "card" }, row(null, acTabs), acBody));
         var acLabel = acSec.querySelector(".label");
         acLabel.appendChild(saveAllBtn); acLabel.classList.add("aclabel");
@@ -2317,7 +2322,7 @@
         var pair = function (a, b) { return h("div", { class: "row grow", style: "gap:10px;min-height:0" }, a, b); };
         var cell = function (label, el) { return h("label", { class: "accell" }, h("span", { text: label }), el); };
         var acText = function (s) {                     /* like After Effects' Character panel */
-            var shortSide = function () { var c = compSize(); return Math.min(c.w, c.h); };
+            var shortSide = acShort;
             var fam = h("select", {}), sty = h("select", {});
             var fillSty = function (f, styleName) {
                 sty.innerHTML = "";
@@ -2343,7 +2348,8 @@
             fam.addEventListener("change", function () { var f = (fonts || []).filter(function (x) { return x.f === fam.value; })[0]; fillSty(f, ""); setFont(); });
             sty.addEventListener("change", setFont);
             loadFonts().then(fillFam);
-            var px = num(Math.round(shortSide() * s.size / 100), 1, 70, function (v) { acEdit("size", Math.max(1, v) / shortSide() * 100); });
+            var px = num(Math.round(shortSide() * s.size / 100), 1, 70, function (v) { acEdit("size", Math.max(1, v) / shortSide() * 100); if (acSizeSl) acSizeSl.set(acStyle(selId()).size); });
+            acPx = px;
             var lead = num(s.leading || 0, 1, 70, function (v) { acEdit("leading", Math.max(0, v)); }); lead.title = "Leading (0 = Auto)";
             var kern = h("select", { style: "max-width:110px" });
             [["metrics", "Metrics"], ["optical", "Optical"], ["none", "0"]].forEach(function (o2) { kern.appendChild(h("option", { value: o2[0], text: o2[1] })); });
@@ -2377,23 +2383,37 @@
                 row(null, flags),
                 row("Align", seg([["left", "Left"], ["center", "Centre"], ["right", "Right"]], s.just, function (v) { acEdit("just", v); }))];
         };
-        var buildAC = function () {
+        var acCtl = function (s) {                      /* a slider / switch / colour of the selected Auto Caption style */
+            return {
+                sl: function (key, min, max, step, unit, zero) { return slider(min, max, step, s[key], unit, function (v) { acEdit(key, v); }, zero); },
+                tg: function (key) { return toggle(s[key], function (v) { acEdit(key, v); }); },
+                sw: function (key, title) { return swatch(s[key], function (v) { acEdit(key, v); }, title); }
+            };
+        };
+        /* the Caption window: how many words a caption holds, its line length, size and place, entrance, shadow */
+        var buildACCap = function () {
             var id = selId();
             if (!isAC(id)) return;
-            var s = acStyle(id), sl = function (key, min, max, step, unit, zero) { return slider(min, max, step, s[key], unit, function (v) { acEdit(key, v); }, zero); };
-            var tg = function (key) { return toggle(s[key], function (v) { acEdit(key, v); }); };
-            var sw = function (key, title) { return swatch(s[key], function (v) { acEdit(key, v); }, title); };
+            var s = acStyle(id), K = acCtl(s), ent = h("select", {});
+            [["none", "No entrance"], ["fade", "Fade"], ["rise", "Rise"], ["pop", "Pop"], ["slide", "Slide"]].forEach(function (o2) { ent.appendChild(h("option", { value: o2[0], text: o2[1] })); });
+            ent.value = s.entrance; ent.addEventListener("change", function () { acEdit("entrance", ent.value); });
+            acSizeSl = slider(2, 25, 0.5, s.size, "%", function (v) { acEdit("size", v); if (acPx) acPx.value = Math.round(acShort() * v / 100); });
+            acCapBody.innerHTML = "";
+            [row("Words", K.sl("maxWords", 0, 10, 1, "", "Auto")), row("Line length", K.sl("maxChars", 0, 60, 1, "", "Auto")), row("Size", acSizeSl),
+                row("Height", K.sl("posY", 0, 95, 1, "%", "Auto")), row("Across", K.sl("posX", 0, 95, 1, "%", "Centre")), row("Punctuation", K.tg("punct")),
+                row("Entrance", ent), row("Shadow", K.tg("shadow"))].forEach(function (r) { acCapBody.appendChild(r); });
+        };
+        var buildAC = function () { buildACCap(); buildACTab(); };
+        var buildACTab = function () {
+            var id = selId();
+            if (!isAC(id)) return;
+            var s = acStyle(id), K = acCtl(s), sl = K.sl, tg = K.tg, sw = K.sw;
             acLabel.firstChild.textContent = nameOf(id);
             saveAllBtn.disabled = !ACLIB.anyDirty();
             acBody.innerHTML = "";
+            acPx = null;
             var rows = [];
-            if (st.acTab === "cap") {
-                var ent = h("select", {});
-                [["none", "No entrance"], ["fade", "Fade"], ["rise", "Rise"], ["pop", "Pop"], ["slide", "Slide"]].forEach(function (o2) { ent.appendChild(h("option", { value: o2[0], text: o2[1] })); });
-                ent.value = s.entrance; ent.addEventListener("change", function () { acEdit("entrance", ent.value); });
-                rows = [row("Words", sl("maxWords", 0, 10, 1, "", "Auto")), row("Line length", sl("maxChars", 0, 60, 1, "", "Auto")), row("Punctuation", tg("punct")),
-                    row("Height", sl("posY", 0, 95, 1, "%", "Auto")), row("Across", sl("posX", 0, 95, 1, "%", "Centre")), row("Entrance", ent), row("Shadow", tg("shadow"))];
-            } else if (st.acTab === "word") {
+            if (st.acTab === "word") {
                 rows = [row("Highlight", pair(sw("hlColor", "Colour of the spoken word"), tg("hl"))), row("Scale", sl("scale", 100, 140, 1, "%")), row("Not said yet", sl("upcoming", 0, 100, 5, "%")),
                     row("Word box", pair(sw("wboxColor", "Colour of the box behind the spoken word"), tg("wbox"))), row("Box opacity", sl("wboxOp", 0, 100, 5, "%")), row("Box corners", sl("wboxRound", 0, 100, 5, "%"))];
             } else if (st.acTab === "box") {
@@ -2405,7 +2425,7 @@
         var buildSettings = function () {
             var sid = selId(), ta = isTA(sid), ac = isAC(sid);
             capSec.style.display = ac ? "none" : "";
-            acSec.style.display = ac ? "" : "none";
+            acSec.style.display = acCapSec.style.display = ac ? "" : "none";
             placeSec.style.display = ac ? "none" : "";
             if (ac) { buildAC(); return; }
             capLabel.textContent = ta ? "Text animation" : "Caption";
